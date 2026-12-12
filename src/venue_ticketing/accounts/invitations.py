@@ -8,6 +8,8 @@ from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from django.utils import timezone
 
+from venue_ticketing.access.models import Role
+
 from .models import Invitation, User
 
 DEFAULT_INVITATION_DAYS = 7
@@ -28,9 +30,9 @@ def _hash_token(token: str) -> str:
 
 def create_invitation(
     email: str,
+    role: Role,
     name: str = "",
     invited_by: User | None = None,
-    second_step_required: bool = False,
     now: datetime | None = None,
     days: int = DEFAULT_INVITATION_DAYS,
 ) -> tuple[Invitation, str]:
@@ -51,7 +53,7 @@ def create_invitation(
             name=name.strip(),
             token_hash=_hash_token(token),
             invited_by=invited_by,
-            second_step_required=second_step_required,
+            role=role,
             expires_at=moment + timedelta(days=days),
         )
     return invitation, token
@@ -81,8 +83,8 @@ def accept_invitation(
     user = User.objects.create_user(
         invitation.email,
         password,
+        invitation.role,
         name=name.strip() or invitation.name,
-        second_step_required=invitation.second_step_required,
     )
     invitation.accepted_at = moment
     invitation.save(update_fields=["accepted_at", "updated_at"])

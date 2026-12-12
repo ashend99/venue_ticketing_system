@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "drf_spectacular",
     "venue_ticketing.core",
+    "venue_ticketing.access",
     "venue_ticketing.accounts",
     "venue_ticketing.health",
 ]
@@ -49,6 +50,13 @@ AUTH_LOCKOUT_MINUTES = 15
 TOTP_ENCRYPTION_KEY = env("TOTP_ENCRYPTION_KEY")  # Fernet key; see .env.example
 SECOND_STEP_PENDING_SECONDS = 300  # time allowed between the password and the code
 RECOVERY_CODE_COUNT = 8
+
+# Where staff open the admin panel; used in invitation emails.
+ADMIN_BASE_URL = env("ADMIN_BASE_URL", default="http://localhost:5173")
+
+# Email. Development prints emails to the console; deployments set a real SMTP backend.
+EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="no-reply@example.com")
 
 ROOT_URLCONF = "venue_ticketing.urls"
 WSGI_APPLICATION = "venue_ticketing.wsgi.application"

@@ -7,13 +7,18 @@ import pytest
 from django.utils import timezone
 
 from tests.accounts.factories import make_user
+from venue_ticketing.access.models import Role
 from venue_ticketing.accounts.models import User
 
 pytestmark = pytest.mark.django_db
 
 
+def _box_office() -> Role:
+    return Role.objects.get(key="box_office")
+
+
 def test_create_user_lowercases_the_email_and_hashes_the_password() -> None:
-    user = User.objects.create_user("Ana.Torres@Example.COM", "a-long-password")
+    user = User.objects.create_user("Ana.Torres@Example.COM", "a-long-password", _box_office())
 
     assert user.email == "ana.torres@example.com"
     assert user.password != "a-long-password"
@@ -27,11 +32,11 @@ def test_user_is_shown_by_its_email() -> None:
 
 def test_create_user_requires_an_email() -> None:
     with pytest.raises(ValueError, match="email"):
-        User.objects.create_user("", "a-long-password")
+        User.objects.create_user("", "a-long-password", _box_office())
 
 
 def test_create_user_without_a_password_is_unusable() -> None:
-    user = User.objects.create_user("a@example.com")
+    user = User.objects.create_user("a@example.com", None, _box_office())
     assert not user.has_usable_password()
 
 

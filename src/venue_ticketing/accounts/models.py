@@ -14,11 +14,11 @@ from venue_ticketing.core.models import BaseModel
 class UserManager(BaseUserManager["User"]):
     """Creates staff users. There is no public sign-up: staff are invited or created by command."""
 
-    def create_user(self, email: str, password: str | None = None, **extra: Any) -> "User":
+    def create_user(self, email: str, password: str | None, role: Any, **extra: Any) -> "User":
         """Create a user with a normalised, lower-case email and a hashed password."""
         if not email:
             raise ValueError("An email address is required.")
-        user = self.model(email=self.normalize_email(email).lower(), **extra)
+        user = self.model(email=self.normalize_email(email).lower(), role=role, **extra)
         user.set_password(password)  # None gives an unusable password until one is set
         user.save(using=self._db)
         return user
@@ -33,8 +33,7 @@ class User(BaseModel, AbstractBaseUser):
     email = models.EmailField(unique=True)
     name = models.CharField(max_length=200, blank=True)
     is_active = models.BooleanField(default=True)
-    # Owners and managers must complete a second sign-in step. Set from the role.
-    second_step_required = models.BooleanField(default=False)
+    role = models.ForeignKey("access.Role", on_delete=models.PROTECT, related_name="users")
     failed_login_count = models.PositiveSmallIntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)
 
@@ -45,6 +44,11 @@ class User(BaseModel, AbstractBaseUser):
 
     def __str__(self) -> str:
         return self.email
+
+    @property
+    def second_step_required(self) -> bool:
+        """True when the user's role demands the second sign-in step."""
+        return bool(self.role.requires_second_step)
 
     def is_locked(self, now: datetime | None = None) -> bool:
         """Return True while the account is locked after too many failed sign-ins."""
@@ -113,7 +117,7 @@ class Invitation(BaseModel):
     invited_by = models.ForeignKey(
         User, null=True, blank=True, on_delete=models.SET_NULL, related_name="invitations_sent"
     )
-    second_step_required = models.BooleanField(default=False)
+    role = models.ForeignKey("access.Role", on_delete=models.PROTECT, related_name="invitations")
     expires_at = models.DateTimeField()
     accepted_at = models.DateTimeField(null=True, blank=True)
 

@@ -27,7 +27,7 @@ def _password_login(client: APIClient, user: User) -> Any:
 
 def _enrolled_manager() -> tuple[User, str]:
     """A user who must use the second step and has set up the app."""
-    user = make_user(second_step_required=True)
+    user = make_user("manager")
     enrolment = second_step.begin_enrolment(user)
     second_step.confirm_enrolment(user, pyotp.TOTP(enrolment.secret).now())
     return user, enrolment.secret
@@ -108,7 +108,7 @@ def test_the_pending_password_check_expires() -> None:
 
 
 def test_a_recovery_code_signs_in_once() -> None:
-    user = make_user(second_step_required=True)
+    user = make_user("manager")
     enrolment = second_step.begin_enrolment(user)
     codes = second_step.confirm_enrolment(user, pyotp.TOTP(enrolment.secret).now())
 
@@ -122,7 +122,7 @@ def test_a_recovery_code_signs_in_once() -> None:
 
 
 def test_a_user_who_must_enrol_is_told_so_and_can_set_up_and_sign_in() -> None:
-    user = make_user(second_step_required=True)
+    user = make_user("manager")
     client = APIClient()
 
     login = _password_login(client, user)
@@ -148,7 +148,7 @@ def test_setup_and_confirm_need_a_password_check_or_a_session() -> None:
 
 
 def test_confirming_with_a_wrong_code_fails_and_signs_nobody_in() -> None:
-    user = make_user(second_step_required=True)
+    user = make_user("manager")
     client = APIClient()
     _password_login(client, user)
     client.post(f"{BASE}/totp/setup")
@@ -193,3 +193,13 @@ def test_a_locked_account_cannot_finish_the_second_step() -> None:
 
     assert response.status_code == 401
     assert _signed_out(client)
+
+
+def test_a_user_who_set_up_the_app_voluntarily_must_then_use_it() -> None:
+    user = make_user("box_office")  # the role does not demand a second step
+    enrolment = second_step.begin_enrolment(user)
+    second_step.confirm_enrolment(user, pyotp.TOTP(enrolment.secret).now())
+
+    response = _password_login(APIClient(), user)
+
+    assert response.json() == {"status": "second_step_required"}

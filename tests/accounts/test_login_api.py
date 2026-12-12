@@ -74,7 +74,7 @@ def test_inactive_accounts_cannot_sign_in() -> None:
 
 def test_accounts_needing_a_second_step_are_not_signed_in_by_the_password_alone() -> None:
     # No authenticator app yet, so the user is told to set one up. Either way: not signed in.
-    user = make_user(second_step_required=True)
+    user = make_user("manager")
     client = APIClient()
 
     response = _login(client, user.email)

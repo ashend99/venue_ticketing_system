@@ -1,6 +1,9 @@
 """API representations for sign-in."""
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+
+from venue_ticketing.access.services import permissions_of
 
 from .models import User
 
@@ -13,12 +16,26 @@ class LoginSerializer(serializers.Serializer[dict[str, str]]):
 
 
 class UserSerializer(serializers.ModelSerializer[User]):
-    """The signed-in user, as the admin panel needs to know them."""
+    """The signed-in user, with their role and what that role may do."""
+
+    second_step_required = serializers.BooleanField(read_only=True)
+    role = serializers.SerializerMethodField()
+    permissions = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "email", "name", "second_step_required"]
+        fields = ["id", "email", "name", "second_step_required", "role", "permissions"]
         read_only_fields = fields
+
+    @extend_schema_field(serializers.DictField(child=serializers.CharField()))
+    def get_role(self, user: User) -> dict[str, str]:
+        """The role's key and name."""
+        return {"key": user.role.key, "name": user.role.name}
+
+    @extend_schema_field(serializers.DictField(child=serializers.CharField()))
+    def get_permissions(self, user: User) -> dict[str, str]:
+        """Every action with its mode: allowed, needs_approval or not_allowed."""
+        return permissions_of(user.role)
 
 
 class LoginResponseSerializer(serializers.Serializer[dict[str, object]]):

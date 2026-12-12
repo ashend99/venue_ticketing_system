@@ -109,7 +109,8 @@ class LoginView(APIView):
         except InvalidCredentials:
             return Response({"detail": INVALID_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
 
-        if user.second_step_required:
+        # The role demands it, or the user chose to set it up: either way it is then required.
+        if user.second_step_required or second_step.has_confirmed_device(user):
             # Nothing is signed in until the second step is done. The session only remembers
             # that the password was right, for a short time.
             _remember_pending(request, user)
