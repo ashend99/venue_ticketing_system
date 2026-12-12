@@ -18,6 +18,29 @@ echo "PYTHONPATH: $PYTHONPATH"
 export UV_CACHE_DIR=$PROJECT_HOME/.uv_cache
 export UV_PYTHON_INSTALL_DIR=$PROJECT_HOME/.uv_python
 
+# Keep every cache and temporary file inside the project folder, so nothing from this
+# project is written to the C: drive. All of these folders are ignored by git.
+export PIP_CACHE_DIR=$PROJECT_HOME/.pip_cache
+export NPM_CONFIG_CACHE=$PROJECT_HOME/.npm_cache
+export PRE_COMMIT_HOME=$PROJECT_HOME/.pre_commit_cache
+export RUFF_CACHE_DIR=$PROJECT_HOME/.ruff_cache
+export MYPY_CACHE_DIR=$PROJECT_HOME/.mypy_cache
+export PLAYWRIGHT_BROWSERS_PATH=$PROJECT_HOME/.playwright_browsers
+export COREPACK_HOME=$PROJECT_HOME/.corepack
+export XDG_CACHE_HOME=$PROJECT_HOME/.cache
+mkdir -p "$UV_CACHE_DIR" "$UV_PYTHON_INSTALL_DIR" "$PIP_CACHE_DIR" "$NPM_CONFIG_CACHE" \
+    "$PRE_COMMIT_HOME" "$PLAYWRIGHT_BROWSERS_PATH" "$COREPACK_HOME" "$XDG_CACHE_HOME" \
+    "$PROJECT_HOME/.tmp"
+
+# Temporary files. Windows programs read TEMP/TMP, bash and Linux tools read TMPDIR.
+export TMPDIR=$PROJECT_HOME/.tmp
+if command -v cygpath >/dev/null 2>&1; then
+    export TEMP="$(cygpath -w "$PROJECT_HOME/.tmp")"
+else
+    export TEMP="$PROJECT_HOME/.tmp"
+fi
+export TMP="$TEMP"
+
 cd "$PROJECT_HOME" || exit
 
 # Activate virtual environment

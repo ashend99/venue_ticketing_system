@@ -45,3 +45,12 @@ Thumbs.db
 # Local data and logs
 *.log
 /data/
+
+# Project-local caches and temporary files (set up by sourceme.sh)
+.pip_cache/
+.npm_cache/
+.pre_commit_cache/
+.playwright_browsers/
+.corepack/
+.cache/
+.tmp/

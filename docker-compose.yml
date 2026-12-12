@@ -1,0 +1,84 @@
+# Local sandbox: PostgreSQL, Redis, the backend, a Celery worker and the frontend.
+# Start with `make up`. Values come from .env (see .env.example); defaults below let it start without one.
+name: venue-ticketing
+
+x-backend-env: &backend-env
+  DJANGO_SETTINGS_MODULE: venue_ticketing.settings.dev
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-sandbox-only-secret-key}
+  DJANGO_DEBUG: "true"
+  DJANGO_ALLOWED_HOSTS: "*"
+  DATABASE_URL: postgres://${POSTGRES_USER:-venue}:${POSTGRES_PASSWORD:-venue}@db:5432/${POSTGRES_DB:-venue_ticketing}
+  REDIS_URL: redis://redis:6379/0
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-venue}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-venue}
+      POSTGRES_DB: ${POSTGRES_DB:-venue_ticketing}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-venue} -d ${POSTGRES_DB:-venue_ticketing}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: .
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py runserver 0.0.0.0:8000"
+    environment: *backend-env
+    ports:
+      - "8000:8000"
+    volumes:
+      # Source is mounted so code changes reload without rebuilding the image.
+      - ./src:/app/src
+      - ./manage.py:/app/manage.py
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: celery -A venue_ticketing worker --loglevel=info
+    environment: *backend-env
+    volumes:
+      - ./src:/app/src
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: node:22
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    environment:
+      VITE_API_URL: http://localhost:8000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend_modules:/app/node_modules
+
+volumes:
+  pgdata:
+  frontend_modules:

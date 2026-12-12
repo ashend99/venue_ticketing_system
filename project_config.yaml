@@ -1,0 +1,26 @@
+# Non-secret project facts that tools and people can read in one place.
+# Secrets never go here: they live in .env (see .env.example).
+project:
+  name: venue-ticketing-system
+  package: venue_ticketing
+  source_dir: src
+
+versions:
+  python: "3.12"
+  django: "5.2 LTS"
+  postgres: "17"
+  redis: "7"
+  node: "22"
+
+ports:
+  backend: 8000
+  frontend: 5173
+  postgres: 5432
+  redis: 6379
+
+quality_gate:
+  # Checked once at the end of every build phase (see docs/build-plan.html).
+  commands:
+    - make lint
+    - make typecheck
+    - make test
