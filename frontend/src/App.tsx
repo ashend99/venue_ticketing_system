@@ -1,9 +1,19 @@
-/** Placeholder shell. Real screens arrive with the build phases. */
+import { AuthProvider, useAuth } from './AuthContext'
+import Shell from './Shell'
+import SignInScreen from './screens/SignInScreen'
+import './app.css'
+
+function Gate() {
+  const { user } = useAuth()
+  if (user === undefined) return <p>Loading…</p>
+  return user ? <Shell /> : <SignInScreen />
+}
+
+/** The admin panel for tenant staff. */
 export default function App() {
   return (
-    <main>
-      <h1>Venue Ticketing System</h1>
-      <p>Frontend skeleton is running.</p>
-    </main>
+    <AuthProvider>
+      <Gate />
+    </AuthProvider>
   )
 }

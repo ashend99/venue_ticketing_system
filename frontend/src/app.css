@@ -1,0 +1,63 @@
+body {
+  font-family: system-ui, sans-serif;
+  margin: 0;
+  color: #1d2433;
+}
+.card {
+  max-width: 380px;
+  margin: 10vh auto;
+  padding: 24px;
+  border: 1px solid #d5d9e2;
+  border-radius: 8px;
+}
+.card label,
+form label {
+  display: block;
+  margin: 12px 0;
+}
+.card input,
+form input,
+form select {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  box-sizing: border-box;
+}
+.shell {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  min-height: 100vh;
+}
+.shell nav {
+  padding: 16px;
+  background: #f3f5f9;
+}
+.shell nav ul {
+  list-style: none;
+  padding: 0;
+}
+.shell nav button {
+  width: 100%;
+  text-align: left;
+  padding: 8px;
+  margin: 2px 0;
+}
+.shell nav button[aria-current='page'] {
+  font-weight: 700;
+}
+.content {
+  padding: 24px;
+  overflow-x: auto;
+}
+table {
+  border-collapse: collapse;
+}
+th,
+td {
+  border: 1px solid #d5d9e2;
+  padding: 6px 10px;
+  text-align: left;
+}
+[role='alert'] {
+  color: #a4262c;
+}

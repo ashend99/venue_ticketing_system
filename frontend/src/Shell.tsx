@@ -1,0 +1,62 @@
+import { useState } from 'react'
+import type { ComponentType } from 'react'
+
+import { useAuth } from './AuthContext'
+import ApprovalsScreen from './screens/ApprovalsScreen'
+import StaffScreen from './screens/StaffScreen'
+
+interface MenuItem {
+  key: string
+  label: string
+  /** Shown only when the user's role is allowed at least one of these actions. */
+  needs?: string[]
+  screen: ComponentType
+}
+
+const MENU: MenuItem[] = [
+  { key: 'approvals', label: 'Approvals', screen: ApprovalsScreen },
+  {
+    key: 'staff',
+    label: 'Staff and permissions',
+    needs: ['staff.manage', 'role.manage'],
+    screen: StaffScreen,
+  },
+]
+
+/** The signed-in frame: a menu that only shows what the user's role allows, and the screen. */
+export default function Shell() {
+  const { user, modeFor, signOut } = useAuth()
+  const visible = MENU.filter(
+    (item) => !item.needs || item.needs.some((action) => modeFor(action) === 'allowed'),
+  )
+  const [current, setCurrent] = useState(visible[0]?.key)
+  const active = visible.find((item) => item.key === current) ?? visible[0]
+  const Screen = active?.screen
+
+  return (
+    <div className="shell">
+      <nav aria-label="Main menu">
+        <p>
+          {user?.name || user?.email} <small>({user?.role.name})</small>
+        </p>
+        <ul>
+          {visible.map((item) => (
+            <li key={item.key}>
+              <button
+                type="button"
+                aria-current={item.key === active?.key ? 'page' : undefined}
+                onClick={() => setCurrent(item.key)}
+              >
+                {item.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button type="button" onClick={() => void signOut()}>
+          Sign out
+        </button>
+      </nav>
+      <div className="content">{Screen && <Screen />}</div>
+    </div>
+  )
+}
