@@ -11,6 +11,8 @@ def _reload_settings(
     monkeypatch: pytest.MonkeyPatch, module: str, database_url: str | None
 ) -> None:
     """Import a settings module afresh with the given DATABASE_URL."""
+    # Ignore any local .env file so the test only sees the values set here.
+    monkeypatch.setattr("environ.Env.read_env", lambda *args, **kwargs: None)
     monkeypatch.setenv("DJANGO_SECRET_KEY", "x")
     if database_url is None:
         monkeypatch.delenv("DATABASE_URL", raising=False)

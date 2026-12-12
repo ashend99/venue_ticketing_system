@@ -93,7 +93,8 @@ DJANGO_SETTINGS_MODULE = "venue_ticketing.settings.test"
 pythonpath = ["src"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
-addopts = "-ra --strict-markers --strict-config --reuse-db --cov=src --cov-report=term-missing:skip-covered"
+# --ds beats a DJANGO_SETTINGS_MODULE variable loaded from .env, so tests always use test settings.
+addopts = "--ds=venue_ticketing.settings.test -ra --strict-markers --strict-config --reuse-db --cov=src --cov-report=term-missing:skip-covered"
 markers = [
     "slow: slower tests, still run in the pipeline",
     "postgres: needs a running PostgreSQL; skip locally with -m \"not postgres\"",
