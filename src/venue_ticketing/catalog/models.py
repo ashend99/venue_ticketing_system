@@ -90,11 +90,15 @@ class Occurrence(BaseModel):
     PUBLISHED = "published"
     PAUSED = "paused"
     CANCELLED = "cancelled"
+    # Moved to a new date, or to a date still to be announced. Sales and scanning are stopped, and
+    # the room is free for others: the exclusion constraint below only covers published/paused.
+    POSTPONED = "postponed"
     STATUSES = [
         (DRAFT, "Draft"),
         (PUBLISHED, "Published"),
         (PAUSED, "Paused"),
         (CANCELLED, "Cancelled"),
+        (POSTPONED, "Postponed"),
     ]
 
     event = models.ForeignKey(Event, on_delete=models.PROTECT, related_name="occurrences")
@@ -195,4 +199,46 @@ class OccurrenceSeat(BaseModel):
                 condition=~Q(status="sold") | Q(order_item_id__isnull=False),
                 name="sold_needs_order_item",
             ),
+        ]
+
+
+class Postponement(BaseModel):
+    """One announced postponement of an occurrence. Each plan is kept, so history is never lost.
+
+    The occurrence keeps its ID, so orders, seats and QR codes carry over unless the tenant
+    chose "start over".
+    """
+
+    KEEP = "keep"  # everyone keeps their seat for the new date
+    KEEP_REFUND = "keep_refund"  # keep, and buyers may ask for their money back until a date
+    START_OVER = "start_over"  # refund everyone and sell the showing afresh
+    OPTIONS = [
+        (KEEP, "Keep tickets and seats"),
+        (KEEP_REFUND, "Keep tickets, offer refunds"),
+        (START_OVER, "Start over"),
+    ]
+
+    occurrence = models.ForeignKey(
+        Occurrence, on_delete=models.PROTECT, related_name="postponements"
+    )
+    option = models.CharField(max_length=12, choices=OPTIONS)
+    old_starts_at = models.DateTimeField()
+    old_ends_at = models.DateTimeField()
+    # Both empty while the date is still to be announced.
+    new_starts_at = models.DateTimeField(null=True, blank=True)
+    new_ends_at = models.DateTimeField(null=True, blank=True)
+    # Only for "keep, offer refunds": the last moment a buyer may ask, and how much comes back.
+    refund_until = models.DateTimeField(null=True, blank=True)
+    refund_percent = models.PositiveIntegerField(default=100)
+    message = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(refund_percent__lte=100), name="refund_percent_at_most_100"
+            )
         ]

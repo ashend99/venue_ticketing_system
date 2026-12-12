@@ -1,18 +1,13 @@
 import { useEffect, useState } from 'react'
 
 import { api, ApiError } from '../api'
+import { approvalFor as askApproval } from '../approvals'
 import { useAuth } from '../AuthContext'
 import { formatDateTime } from '../format'
-import type { Approval, OrderRow, StaffOrder } from '../types'
+import type { OrderRow, StaffOrder } from '../types'
 import { useDisplaySettings } from '../useDisplaySettings'
 
-const ACTION_LABEL: Record<string, string> = {
-  'order.correct_email': "Correct an order's email",
-  'order.change_seat': "Change a buyer's seat",
-  'order.waive_difference': 'Waive a price difference',
-}
-
-/** Orders: find one, then resend, correct the email or change a seat. */
+/** Orders: find one, then resend, correct the email, change a seat, cancel or refund. */
 export default function OrdersScreen() {
   const [query, setQuery] = useState('')
   const [rows, setRows] = useState<OrderRow[]>([])
@@ -74,6 +69,13 @@ function OrderPage({ orderId, onBack }: { orderId: string; onBack: () => void })
   const [message, setMessage] = useState('')
   const [email, setEmail] = useState('')
   const [change, setChange] = useState({ old: '', next: '', settle: '', reference: '' })
+  const [cancel, setCancel] = useState({
+    keys: [] as string[],
+    reason: '',
+    refund: false,
+    amount: '',
+  })
+  const [refund, setRefund] = useState({ amount: '', reason: '' })
 
   useEffect(() => {
     api<StaffOrder>('GET', `/admin/orders/${orderId}`).then(setOrder, () =>
@@ -81,20 +83,8 @@ function OrderPage({ orderId, onBack }: { orderId: string; onBack: () => void })
     )
   }, [orderId])
 
-  /** Finds an approved request for an action, or asks for one when the role needs it. */
-  async function approvalFor(action: string): Promise<{ id?: string; stop?: string }> {
-    if (modeFor(action) !== 'needs_approval') return {}
-    const mine = await api<Approval[]>('GET', '/admin/approvals?status=approved')
-    const found = mine.find((a) => a.action === action)
-    if (found) return { id: found.id }
-    await api('POST', '/admin/approvals', {
-      action,
-      summary: `${ACTION_LABEL[action]}: order ${order?.reference}`,
-    })
-    return {
-      stop: "This needs a manager's approval. We asked for it. Try again once it is approved.",
-    }
-  }
+  const approvalFor = (action: string) =>
+    askApproval(modeFor(action), action, `order ${order?.reference}`)
 
   async function run(action: string, send: (approvalId?: string) => Promise<StaffOrder | null>) {
     setMessage('')
@@ -130,6 +120,19 @@ function OrderPage({ orderId, onBack }: { orderId: string; onBack: () => void })
           </li>
         ))}
       </ul>
+
+      {order.refunds.length > 0 && (
+        <>
+          <h2>Refunds</h2>
+          <ul>
+            {order.refunds.map((r) => (
+              <li key={r.id}>
+                Refund of {r.amount_display}: {r.status} ({r.route.replace('_', ' ')})
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       {order.status === 'paid' && (
         <>
@@ -252,6 +255,120 @@ function OrderPage({ orderId, onBack }: { orderId: string; onBack: () => void })
               </ul>
             </>
           )}
+          <h2>Cancel tickets</h2>
+          <p>Cancelling frees the seats. Giving money back is a separate step.</p>
+          {order.items
+            .filter((i) => !i.cancelled)
+            .map((i) => (
+              <label key={i.seat_key}>
+                <input
+                  type="checkbox"
+                  checked={cancel.keys.includes(i.seat_key)}
+                  onChange={(e) =>
+                    setCancel({
+                      ...cancel,
+                      keys: e.target.checked
+                        ? [...cancel.keys, i.seat_key]
+                        : cancel.keys.filter((k) => k !== i.seat_key),
+                    })
+                  }
+                />
+                Cancel seat {i.seat_key}
+              </label>
+            ))}
+          <label>
+            Reason
+            <input
+              value={cancel.reason}
+              onChange={(e) => setCancel({ ...cancel, reason: e.target.value })}
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={cancel.refund}
+              onChange={(e) => setCancel({ ...cancel, refund: e.target.checked })}
+            />
+            Also refund
+          </label>
+          {cancel.refund && (
+            <label>
+              Refund amount (leave empty for what is owed for these seats)
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={cancel.amount}
+                onChange={(e) => setCancel({ ...cancel, amount: e.target.value })}
+              />
+            </label>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              run('order.cancel', async (id) => {
+                const second = cancel.refund ? await approvalFor('refund.create') : {}
+                if (second.stop) {
+                  setMessage(second.stop)
+                  return null
+                }
+                const updated = await api<StaffOrder>('POST', `${base}/cancel`, {
+                  seat_keys: cancel.keys,
+                  reason: cancel.reason,
+                  refund: cancel.refund,
+                  refund_minor: cancel.amount ? Math.round(Number(cancel.amount) * 100) : undefined,
+                  approval_id: id,
+                  refund_approval_id: second.id,
+                })
+                setCancel({ keys: [], reason: '', refund: false, amount: '' })
+                setMessage('Tickets cancelled.')
+                return updated
+              })
+            }
+          >
+            {cancel.refund ? 'Cancel and refund' : 'Cancel tickets'}
+          </button>
+
+          <h2>Refund</h2>
+          <p>
+            Still refundable: {(order.refundable_minor / 100).toFixed(2)}. A refund on its own does
+            not cancel any ticket.
+          </p>
+          <label>
+            Amount to refund
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={refund.amount}
+              onChange={(e) => setRefund({ ...refund, amount: e.target.value })}
+            />
+          </label>
+          <label>
+            Reason for the refund
+            <input
+              value={refund.reason}
+              onChange={(e) => setRefund({ ...refund, reason: e.target.value })}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={!refund.amount}
+            onClick={() =>
+              run('refund.create', async (id) => {
+                const updated = await api<StaffOrder>('POST', `${base}/refunds`, {
+                  amount_minor: Math.round(Number(refund.amount) * 100),
+                  reason: refund.reason,
+                  approval_id: id,
+                })
+                setRefund({ amount: '', reason: '' })
+                setMessage('Refund sent.')
+                return updated
+              })
+            }
+          >
+            Refund
+          </button>
         </>
       )}
       {message && <p role="status">{message}</p>}

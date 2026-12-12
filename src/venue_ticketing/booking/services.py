@@ -280,6 +280,10 @@ def create_order(
         terms_version=settings.terms_version,
         marketing_consent=marketing_consent,
         expires_at=expires,
+        # The cancellation rules in force today stay with this order for good.
+        cancellation_rules=(
+            settings.site_cancellation_rules if settings.site_cancellation_enabled else None
+        ),
     )
     OrderItem.objects.bulk_create(
         [
@@ -321,6 +325,11 @@ def finalise_paid_order(order_id: UUID, now: datetime | None = None) -> str:
     if order.status == Order.PAID:
         return ALREADY_PAID
     if order.status == Order.REFUNDED:
+        return SEATS_GONE
+    if order.occurrence.status in (Occurrence.CANCELLED, Occurrence.POSTPONED):
+        # Paid after the showing was cancelled or postponed: nothing is sold, the buyer is refunded.
+        order.status = Order.REFUNDED
+        order.save(update_fields=["status", "updated_at"])
         return SEATS_GONE
     items = list(order.items.all())
     rows = {

@@ -28,6 +28,8 @@ EDITABLE_FIELDS = (
     "decimal_separator",
     "price_difference_mode",
     "seat_change_hold_minutes",
+    "site_cancellation_enabled",
+    "site_cancellation_rules",
 )
 
 

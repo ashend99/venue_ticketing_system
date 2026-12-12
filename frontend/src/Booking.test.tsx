@@ -216,7 +216,7 @@ const retryRoute = {
   }),
 }
 
-function orderRoutes(status: string) {
+function orderRoutes(status: string, extra: Record<string, unknown> = {}) {
   const order = {
     id: ORDER,
     reference: 'ABCD2345',
@@ -233,6 +233,16 @@ function orderRoutes(status: string) {
     },
     items: [],
     tickets: status === 'paid' ? [{ id: 't1', seat_key: 'A1', status: 'valid', token: 'x' }] : [],
+    cancellation: {
+      available: false,
+      reason: 'not_offered',
+      percent: 0,
+      refund_minor: 0,
+      refund_display: '',
+      cutoff_at: null,
+    },
+    postponement: null,
+    ...extra,
   }
   return {
     [`GET /orders/${ORDER}?token=tok`]: () => ({ json: order }),
@@ -347,5 +357,172 @@ describe('find my tickets and the test payment page', () => {
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: 'Fail' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('development')
+  })
+})
+
+const OPEN_CANCEL = {
+  available: true,
+  reason: '',
+  percent: 50,
+  refund_minor: 2500,
+  refund_display: 'Rs. 25.00',
+  cutoff_at: '2030-01-31T18:00:00Z',
+}
+
+describe('cancelling and postponements', () => {
+  it('lets the buyer cancel with an emailed code', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}?token=tok`)
+    let cancelled = false
+    const calls = mockApi({
+      ...display,
+      [`GET /orders/${ORDER}?token=tok`]: () => ({
+        json: orderRoutes(cancelled ? 'cancelled' : 'paid', {
+          cancellation: cancelled ? { ...OPEN_CANCEL, available: false } : OPEN_CANCEL,
+        })[`GET /orders/${ORDER}?token=tok`]().json,
+      }),
+      [`POST /orders/${ORDER}/cancel-code?token=tok`]: () => ({ json: { status: 'sent' } }),
+      [`POST /orders/${ORDER}/cancel?token=tok`]: () => {
+        cancelled = true
+        return { json: { status: 'cancelled', refund_minor: 2500 } }
+      },
+    })
+    render(<App />)
+    expect(
+      await screen.findByText(/Cancelling gives you Rs. 25.00 back \(50%\)/),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a code' }))
+    fireEvent.change(await screen.findByLabelText('Code from your email'), {
+      target: { value: '123456' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel my order' }))
+    expect(await screen.findByText('Your order was cancelled.')).toBeInTheDocument()
+    expect(screen.getByText(/This order was cancelled/)).toBeInTheDocument()
+    expect(calls.find((c) => c.key.includes('/cancel?'))?.body).toEqual({ code: '123456' })
+  })
+
+  it('shows the server message when the code is wrong', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}?token=tok`)
+    mockApi({
+      ...display,
+      ...orderRoutes('paid', { cancellation: OPEN_CANCEL }),
+      [`POST /orders/${ORDER}/cancel-code?token=tok`]: () => ({ json: { status: 'sent' } }),
+      [`POST /orders/${ORDER}/cancel?token=tok`]: () => ({
+        status: 400,
+        json: { code: 'code_invalid', detail: 'That code is not right.' },
+      }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Email me a code' }))
+    fireEvent.change(await screen.findByLabelText('Code from your email'), {
+      target: { value: '000000' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel my order' }))
+    expect(await screen.findByText('That code is not right.')).toBeInTheDocument()
+  })
+
+  it('says so when a code cannot be sent', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}?token=tok`)
+    mockApi({
+      ...display,
+      ...orderRoutes('paid', { cancellation: OPEN_CANCEL }),
+      [`POST /orders/${ORDER}/cancel-code?token=tok`]: () => {
+        throw new Error('network down')
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Email me a code' }))
+    expect(await screen.findByText('That did not work.')).toBeInTheDocument()
+  })
+
+  it('shows a postponement with no date and offers the refund', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}?token=tok`)
+    let gone = false
+    mockApi({
+      ...display,
+      [`GET /orders/${ORDER}?token=tok`]: () => ({
+        json: orderRoutes(gone ? 'cancelled' : 'paid', {
+          postponement: {
+            option: 'keep_refund',
+            old_starts_at: '2030-02-01T18:00:00Z',
+            new_starts_at: null,
+            message: 'Sorry about this',
+            refund_offer: gone
+              ? null
+              : {
+                  until: '2030-01-20T18:00:00Z',
+                  percent: 90,
+                  refund_minor: 4500,
+                  refund_display: 'Rs. 45.00',
+                },
+          },
+        })[`GET /orders/${ORDER}?token=tok`]().json,
+      }),
+      [`POST /orders/${ORDER}/postponement-refund-code?token=tok`]: () => ({
+        json: { status: 'sent' },
+      }),
+      [`POST /orders/${ORDER}/postponement-refund?token=tok`]: () => {
+        gone = true
+        return { json: { status: 'refunded', refund_minor: 4500 } }
+      },
+    })
+    render(<App />)
+    expect(await screen.findByText('This date was postponed')).toBeInTheDocument()
+    expect(screen.getByText(/new date is not known yet/)).toBeInTheDocument()
+    expect(screen.getByText('Sorry about this')).toBeInTheDocument()
+    expect(screen.getByText(/stay valid for the new date/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a code' }))
+    fireEvent.change(await screen.findByLabelText('Code from your email'), {
+      target: { value: '111111' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Take the refund' }))
+    expect(await screen.findByText('Your refund is on its way.')).toBeInTheDocument()
+  })
+
+  it('shows the new date once it is known, and nothing about refunds after start over', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}?token=tok`)
+    mockApi({
+      ...display,
+      ...orderRoutes('cancelled', {
+        postponement: {
+          option: 'start_over',
+          old_starts_at: '2030-02-01T18:00:00Z',
+          new_starts_at: '2030-03-01T18:00:00Z',
+          message: '',
+          refund_offer: null,
+        },
+      }),
+    })
+    render(<App />)
+    expect(await screen.findByText(/The new date and time:/)).toBeInTheDocument()
+    expect(screen.queryByText(/stay valid for the new date/)).not.toBeInTheDocument()
+  })
+
+  it('tells a buyer on the event page that a date was postponed', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    const postponed = {
+      ...event,
+      occurrences: [
+        {
+          ...event.occurrences[0],
+          sale_status: 'postponed',
+          postponement: { new_starts_at: '2030-03-01T18:00:00Z', message: 'See you then' },
+        },
+        {
+          ...event.occurrences[0],
+          id: 'o2',
+          sale_status: 'postponed',
+          postponement: { new_starts_at: null, message: '' },
+        },
+      ],
+    }
+    mockApi({ ...display, [`GET /events/${ID}`]: () => ({ json: postponed }) })
+    render(<App />)
+    fireEvent.change(await screen.findByLabelText('Choose a date and time'), {
+      target: { value: 'o1' },
+    })
+    expect(await screen.findByText(/New date:/)).toBeInTheDocument()
+    expect(screen.getByText(/See you then/)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Choose a date and time'), { target: { value: 'o2' } })
+    expect(await screen.findByText(/The new date is not known yet/)).toBeInTheDocument()
   })
 })

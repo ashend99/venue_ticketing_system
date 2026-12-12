@@ -1,8 +1,12 @@
 """Background jobs for booking. Each is safe to run twice."""
 
+from uuid import UUID
+
 from celery import shared_task
 
-from . import corrections, emails, services
+from venue_ticketing.catalog.models import Postponement
+
+from . import corrections, emails, services, showings
 
 
 @shared_task(name="booking.expire")
@@ -19,3 +23,30 @@ def expire() -> dict[str, int]:
 def send_missing_confirmations() -> int:
     """Send confirmation emails that were lost."""
     return emails.send_missing_confirmations()
+
+
+@shared_task(name="booking.run_cancellation")
+def run_cancellation(occurrence_id: str, plan_id: str | None = None) -> int:
+    """Cancel every waiting order of a showing, in batches. Returns what is still waiting."""
+    plan = Postponement.objects.get(pk=plan_id) if plan_id else None
+    return showings.run_cancellation(UUID(occurrence_id), plan)
+
+
+@shared_task(name="booking.send_postponement_notices")
+def send_postponement_notices(plan_id: str, kind: str = "announced") -> int:
+    """Email buyers about a postponement. Safe to run again: nobody is emailed twice."""
+    return showings.send_notices(UUID(plan_id), kind)
+
+
+@shared_task(name="booking.resume_showing_jobs")
+def resume_showing_jobs() -> dict[str, int]:
+    """Pick up cancellations and email batches that stopped before the end."""
+    work = showings.unfinished_work()
+    for occurrence_id in work["cancelled"]:
+        showings.run_cancellation(occurrence_id)
+    for plan in Postponement.objects.filter(pk__in=work["start_overs"]):
+        showings.run_cancellation(plan.occurrence_id, plan)
+    for plan_id in work["notices"]:
+        for kind in ("announced", "date_set"):
+            showings.send_notices(plan_id, kind)
+    return {key: len(value) for key, value in work.items()}

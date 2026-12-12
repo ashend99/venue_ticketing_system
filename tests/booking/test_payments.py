@@ -161,7 +161,7 @@ def test_a_failed_automatic_refund_is_left_for_a_person() -> None:
     services.create_hold(guest(2), order.occurrence_id, ["A1"], now=late)
     fake().fail_refund = True
     with pytest.raises(ProviderError):
-        fake().refund("x", 1)
+        fake().refund("x", 1, "key")
     handle_late(payment, late)
     payment.refresh_from_db()
     assert payment.status == Payment.SUCCEEDED

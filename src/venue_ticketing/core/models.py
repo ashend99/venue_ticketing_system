@@ -37,6 +37,34 @@ def validate_time_zone(value: str) -> None:
         raise ValidationError(f"{value!r} is not a valid time zone name.")
 
 
+def clean_cancellation_rules(rules: object) -> list[dict[str, int]]:
+    """Check site cancellation windows and return them, longest notice first.
+
+    Each window is ``{"hours_before": n, "percent": 0-100}`` with whole numbers. Raises
+    ``ValueError`` with a plain message when something is wrong.
+    """
+    if not isinstance(rules, list):
+        raise ValueError("The cancellation windows must be a list.")
+    cleaned: list[dict[str, int]] = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise ValueError("Each cancellation window needs hours and a percentage.")
+        hours, percent = rule.get("hours_before"), rule.get("percent")
+        if (
+            isinstance(hours, bool)
+            or isinstance(percent, bool)
+            or not isinstance(hours, int)
+            or not isinstance(percent, int)
+            or hours < 0
+            or not 0 <= percent <= 100
+        ):
+            raise ValueError("Hours must be 0 or more and the percentage between 0 and 100.")
+        cleaned.append({"hours_before": hours, "percent": percent})
+    if len({r["hours_before"] for r in cleaned}) != len(cleaned):
+        raise ValueError("Two windows start at the same number of hours.")
+    return sorted(cleaned, key=lambda r: -r["hours_before"])
+
+
 class TenantSettings(BaseModel):
     """The one row of settings for this tenant's deployment.
 
@@ -80,6 +108,12 @@ class TenantSettings(BaseModel):
     )
     # How long a payment link keeps the new seat for the buyer.
     seat_change_hold_minutes = models.PositiveIntegerField(default=30)
+    # Buyers may cancel on the site only when this is on (off by default). The windows are
+    # copied onto each order when it is made. Example:
+    # [{"hours_before": 72, "percent": 100}, {"hours_before": 24, "percent": 50}]
+    # means: full refund until 72 hours before, half until 24 hours before, then no cancelling.
+    site_cancellation_enabled = models.BooleanField(default=False)
+    site_cancellation_rules = models.JSONField(default=list, blank=True)
     terms_version = models.CharField(max_length=20, default="1")
     support_email = models.EmailField(blank=True)
     terms_text = models.TextField(blank=True)
@@ -102,6 +136,14 @@ class TenantSettings(BaseModel):
         super().clean()
         if self.thousands_separator == self.decimal_separator:
             raise ValidationError("The thousands and decimal separators must differ.")
+        try:
+            clean_cancellation_rules(self.site_cancellation_rules)
+        except ValueError as error:
+            raise ValidationError({"site_cancellation_rules": str(error)}) from error
+        if self.site_cancellation_enabled and not self.site_cancellation_rules:
+            raise ValidationError(
+                {"site_cancellation_rules": "Add at least one window before turning this on."}
+            )
 
     @classmethod
     def load(cls) -> Self:

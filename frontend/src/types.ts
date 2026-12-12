@@ -123,8 +123,9 @@ export interface OccurrenceInfo {
   layout_id: string
   starts_at: string
   ends_at: string
-  sale_status: 'draft' | 'coming_soon' | 'on_sale' | 'closed' | 'paused' | 'cancelled'
-  status?: 'draft' | 'published' | 'paused' | 'cancelled'
+  sale_status: 'draft' | 'coming_soon' | 'on_sale' | 'closed' | 'paused' | 'cancelled' | 'postponed'
+  status?: 'draft' | 'published' | 'paused' | 'cancelled' | 'postponed'
+  postponement?: { new_starts_at: string | null; message: string }
   problems?: { code: string; message: string }[]
   clashes?: string[]
 }
@@ -186,13 +187,33 @@ export interface TicketInfo {
 export interface OrderInfo {
   id: string
   reference: string
-  status: 'pending' | 'paid' | 'expired' | 'refunded'
+  status: 'pending' | 'paid' | 'expired' | 'refunded' | 'cancelled'
   email: string
   total_minor: number
   total_display: string
   occurrence: { id: string; event: string; starts_at: string; room: string; location: string }
-  items: { seat_key: string; tier: string; price_display: string }[]
+  items: { seat_key: string; tier: string; price_display: string; cancelled: boolean }[]
   tickets: TicketInfo[]
+  cancellation: {
+    available: boolean
+    reason: string
+    percent: number
+    refund_minor: number
+    refund_display: string
+    cutoff_at: string | null
+  }
+  postponement: {
+    option: 'keep' | 'keep_refund' | 'start_over'
+    old_starts_at: string
+    new_starts_at: string | null
+    message: string
+    refund_offer: {
+      until: string
+      percent: number
+      refund_minor: number
+      refund_display: string
+    } | null
+  } | null
   payment_attempts_left: number
   order_token?: string
   payment?: 'ready' | 'not_required' | 'not_started' | 'payment_unavailable'
@@ -226,7 +247,47 @@ export interface StaffOrder {
   email: string
   total_display: string
   occurrence: { id: string; event: string; starts_at: string; room: string; location: string }
-  items: { seat_key: string; tier: string; price_display: string }[]
+  items: StaffOrderItem[]
   tickets: { id: string; seat_key: string; status: string }[]
   seat_changes: SeatChangeInfo[]
+  refunds: RefundRow[]
+  refundable_minor: number
+}
+
+export interface StaffOrderItem {
+  seat_key: string
+  tier: string
+  price_minor: number
+  price_display: string
+  cancelled: boolean
+  refunded_minor: number
+}
+
+export interface RefundRow {
+  id: string
+  order_id: string
+  reference: string
+  route: 'purchase_error' | 'staff' | 'postponement_offer' | 'site_policy'
+  status: 'pending' | 'succeeded' | 'failed' | 'needs_staff' | 'manual'
+  amount_minor: number
+  amount_display: string
+  reason: string
+  last_error: string
+  manual_reference: string
+}
+
+export interface ShowingProgress {
+  occurrence_id: string
+  status: string
+  total: number
+  remaining: number
+}
+
+export interface PostponementDetail {
+  plan: { new_starts_at: string | null; option: string } | null
+  emails_sent?: number
+  emails_waiting?: number
+  total?: number
+  remaining?: number
+  call_list: { order_id: string; reference: string; email: string; name: string }[]
 }

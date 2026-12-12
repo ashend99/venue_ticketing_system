@@ -71,6 +71,16 @@ export default function BuyerEventPage({ eventId }: { eventId: string }) {
         </p>
       )}
 
+      {chosen?.sale_status === 'postponed' && (
+        <p role="status">
+          This date was postponed.{' '}
+          {chosen.postponement?.new_starts_at
+            ? `New date: ${formatDateTime(chosen.postponement.new_starts_at, zone)}.`
+            : 'The new date is not known yet.'}{' '}
+          {chosen.postponement?.message}
+        </p>
+      )}
+
       {chosen?.sale_status === 'on_sale' && (
         <SeatPicker key={chosen.id} occurrenceId={chosen.id} layoutId={chosen.layout_id} />
       )}

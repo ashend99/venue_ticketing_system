@@ -24,8 +24,19 @@ const ORDER = {
     room: 'Hall',
     location: 'Main',
   },
-  items: [{ seat_key: 'A1', tier: 'Front', price_display: 'Rs. 50.00' }],
+  items: [
+    {
+      seat_key: 'A1',
+      tier: 'Front',
+      price_minor: 5000,
+      price_display: 'Rs. 50.00',
+      cancelled: false,
+      refunded_minor: 0,
+    },
+  ],
   tickets: [{ id: 't1', seat_key: 'A1', status: 'valid' }],
+  refunds: [],
+  refundable_minor: 5000,
   seat_changes: [
     {
       id: 'c1',
@@ -259,5 +270,173 @@ describe('orders that need approval', () => {
         { approval_id: 'a1', waive_approval_id: 'a2' },
       ),
     )
+  })
+})
+
+function signedInWith(extra: Record<string, Mode>) {
+  const user = makeUser('manager', {
+    'order.view': 'allowed',
+    'order.resend': 'allowed',
+    ...extra,
+  })
+  return { 'GET /auth/me': () => ({ json: user }) }
+}
+
+describe('cancelling and refunding', () => {
+  it('cancels the chosen tickets without a refund', async () => {
+    const calls = mockApi({
+      ...signedInWith({ 'order.cancel': 'allowed' }),
+      ...routes({
+        'POST /admin/orders/o1/cancel': () => ({
+          json: { ...ORDER, items: [{ ...ORDER.items[0], cancelled: true }] },
+        }),
+      }),
+    })
+    render(<App />)
+    await openOrder()
+    fireEvent.click(screen.getByLabelText('Cancel seat A1'))
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'asked by phone' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel tickets' }))
+    expect(await screen.findByText('Tickets cancelled.')).toBeInTheDocument()
+    expect(calls.find((c) => c.key === 'POST /admin/orders/o1/cancel')?.body).toMatchObject({
+      seat_keys: ['A1'],
+      reason: 'asked by phone',
+      refund: false,
+    })
+    // The cancelled seat can no longer be picked.
+    expect(screen.queryByLabelText('Cancel seat A1')).not.toBeInTheDocument()
+  })
+
+  it('unticks a seat again', async () => {
+    mockApi({ ...signedInWith({ 'order.cancel': 'allowed' }), ...routes() })
+    render(<App />)
+    await openOrder()
+    const box = screen.getByLabelText('Cancel seat A1')
+    fireEvent.click(box)
+    expect(box).toBeChecked()
+    fireEvent.click(box)
+    expect(box).not.toBeChecked()
+  })
+
+  it('cancels and refunds with an edited amount', async () => {
+    const calls = mockApi({
+      ...signedInWith({ 'order.cancel': 'allowed', 'refund.create': 'allowed' }),
+      ...routes({ 'POST /admin/orders/o1/cancel': () => ({ json: ORDER }) }),
+    })
+    render(<App />)
+    await openOrder()
+    fireEvent.click(screen.getByLabelText('Also refund'))
+    fireEvent.change(screen.getByLabelText(/Refund amount/), { target: { value: '12.34' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel and refund' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.key === 'POST /admin/orders/o1/cancel')?.body).toMatchObject({
+        refund: true,
+        refund_minor: 1234,
+      }),
+    )
+  })
+
+  it('asks for a second approval for the refund, and waits', async () => {
+    const calls = mockApi({
+      ...signedInWith({ 'order.cancel': 'needs_approval', 'refund.create': 'needs_approval' }),
+      ...routes({
+        'GET /admin/approvals?status=approved': () => ({
+          json: [{ id: 'a1', action: 'order.cancel' }],
+        }),
+        'POST /admin/approvals': () => ({ status: 201, json: { id: 'a2' } }),
+      }),
+    })
+    render(<App />)
+    await openOrder()
+    fireEvent.click(screen.getByLabelText('Also refund'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel and refund' }))
+    expect(await screen.findByText(/We asked for it/)).toBeInTheDocument()
+    expect(calls.find((c) => c.key === 'POST /admin/approvals')?.body).toMatchObject({
+      action: 'refund.create',
+    })
+    expect(calls.some((c) => c.key === 'POST /admin/orders/o1/cancel')).toBe(false)
+  })
+
+  it('sends both approvals when both are ready', async () => {
+    const calls = mockApi({
+      ...signedInWith({ 'order.cancel': 'needs_approval', 'refund.create': 'needs_approval' }),
+      ...routes({
+        'GET /admin/approvals?status=approved': () => ({
+          json: [
+            { id: 'a1', action: 'order.cancel' },
+            { id: 'a2', action: 'refund.create' },
+          ],
+        }),
+        'POST /admin/orders/o1/cancel': () => ({ json: ORDER }),
+      }),
+    })
+    render(<App />)
+    await openOrder()
+    fireEvent.click(screen.getByLabelText('Also refund'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel and refund' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.key === 'POST /admin/orders/o1/cancel')?.body).toMatchObject({
+        approval_id: 'a1',
+        refund_approval_id: 'a2',
+      }),
+    )
+  })
+
+  it('refunds on its own and lists refunds', async () => {
+    const calls = mockApi({
+      ...signedInWith({ 'refund.create': 'allowed' }),
+      ...routes({
+        'GET /admin/orders/o1': () => ({
+          json: {
+            ...ORDER,
+            refunds: [
+              {
+                id: 'r1',
+                order_id: 'o1',
+                reference: 'ABCD2345',
+                route: 'site_policy',
+                status: 'succeeded',
+                amount_minor: 500,
+                amount_display: 'Rs. 5.00',
+                reason: '',
+                last_error: '',
+                manual_reference: '',
+              },
+            ],
+          },
+        }),
+        'POST /admin/orders/o1/refunds': () => ({ status: 201, json: ORDER }),
+      }),
+    })
+    render(<App />)
+    await openOrder()
+    expect(screen.getByText('Refund of Rs. 5.00: succeeded (site policy)')).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: 'Refund' })
+    expect(button).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Amount to refund'), { target: { value: '5' } })
+    fireEvent.change(screen.getByLabelText('Reason for the refund'), { target: { value: 'kind' } })
+    fireEvent.click(button)
+    expect(await screen.findByText('Refund sent.')).toBeInTheDocument()
+    expect(calls.find((c) => c.key === 'POST /admin/orders/o1/refunds')?.body).toMatchObject({
+      amount_minor: 500,
+      reason: 'kind',
+    })
+  })
+
+  it('shows the message when a refund is refused', async () => {
+    mockApi({
+      ...signedInWith({ 'refund.create': 'allowed' }),
+      ...routes({
+        'POST /admin/orders/o1/refunds': () => ({
+          status: 409,
+          json: { code: 'refund_exceeds_paid', detail: 'That is more than is left to refund.' },
+        }),
+      }),
+    })
+    render(<App />)
+    await openOrder()
+    fireEvent.change(screen.getByLabelText('Amount to refund'), { target: { value: '500' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Refund' }))
+    expect(await screen.findByText('That is more than is left to refund.')).toBeInTheDocument()
   })
 })

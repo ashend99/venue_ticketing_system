@@ -10,7 +10,7 @@ from venue_ticketing.core.timeutils import to_tenant_time
 from venue_ticketing.events.models import OutboxEvent
 from venue_ticketing.tickets.render import order_pdf
 
-from .models import Order
+from .models import Order, PostponementNotice
 
 
 def send_confirmation(order: Order, link: str | None = None) -> None:
@@ -87,3 +87,93 @@ def notify_email_corrected(order: Order, old_email: str, token: str) -> None:
 def notify_seat_changed(order: Order) -> None:
     """Send the updated tickets after a seat change. The old ticket no longer works."""
     send_confirmation(order)
+
+
+def _page(order: Order) -> str:
+    return f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}"
+
+
+def send_code(order: Order, purpose: str, code: str) -> None:
+    """Email the confirmation code for a cancellation or a postponement refund."""
+    what = "cancel your order" if purpose == "cancel" else "take your refund"
+    send_mail(
+        subject=f"Your code for order {order.reference}",
+        message=f"Enter this code to {what}: {code}\nIt works once and runs out soon.",
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[order.contact.email],
+    )
+
+
+def notify_cancelled(order: Order) -> None:
+    """Tell the buyer their tickets were cancelled. Any refund is announced separately."""
+    send_mail(
+        subject=f"Your order {order.reference} was cancelled",
+        message=(
+            f"The tickets of order {order.reference} for {order.occurrence.event.name} "
+            "were cancelled and no longer work."
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[order.contact.email],
+    )
+
+
+def notify_showing_cancelled(order: Order) -> None:
+    """Tell the buyer the showing was cancelled. Refunds follow separately."""
+    tenant = TenantSettings.load()
+    send_mail(
+        subject=f"{order.occurrence.event.name} was cancelled",
+        message=(
+            f"We are sorry: the showing in order {order.reference} was cancelled and its "
+            f"tickets no longer work. Contact {tenant.support_email or tenant.tenant_name} "
+            "about your refund."
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[order.contact.email],
+    )
+
+
+def notify_refunded(order: Order, amount_minor: int) -> None:
+    """Tell the buyer that money is on its way back."""
+    tenant = TenantSettings.load()
+    send_mail(
+        subject=f"Refund for order {order.reference}",
+        message=(
+            f"We returned {tenant.format_amount(amount_minor)} for order {order.reference}. "
+            "It can take a few days to show on your statement."
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[order.contact.email],
+    )
+
+
+def notify_postponed(notice: PostponementNotice) -> None:
+    """Email one buyer about a postponement, or about the new date once it is set."""
+    tenant = TenantSettings.load()
+    plan = notice.postponement
+    order = notice.order
+    name = plan.occurrence.event.name
+    lines = [f"Order {order.reference}: {name} was postponed."]
+    if plan.new_starts_at:
+        new = to_tenant_time(plan.new_starts_at, tenant.time_zone)
+        lines.append(f"The new date and time: {new:%d %b %Y, %H:%M}.")
+    else:
+        lines.append("The new date is not known yet. We will email you when it is.")
+    if plan.option == plan.KEEP:
+        lines.append("Your tickets and seats stay valid for the new date.")
+    elif plan.option == plan.KEEP_REFUND and plan.refund_until:
+        until = to_tenant_time(plan.refund_until, tenant.time_zone)
+        lines.append(
+            f"Your tickets stay valid. If you cannot come, you can ask for {plan.refund_percent}% "
+            f"back until {until:%d %b %Y, %H:%M} on your order page: {_page(order)}"
+        )
+    else:
+        lines.append("Your tickets were cancelled and refunded in full. You can book again.")
+    lines.append("Your old PDF still scans but shows the old date: use the updated tickets.")
+    if plan.message:
+        lines.append(plan.message)
+    send_mail(
+        subject=f"{name} was postponed",
+        message="\n".join(lines),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[order.contact.email],
+    )

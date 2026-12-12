@@ -11,6 +11,7 @@ from venue_ticketing.booking import corrections, emails, services as booking
 from venue_ticketing.booking.models import Order, SeatChange
 from venue_ticketing.catalog.services import db_now
 
+from . import refunds
 from .models import Payment, PaymentEvent
 from .providers import FAILED, SUCCEEDED, ProviderError, ProviderEvent, get_provider
 
@@ -65,16 +66,12 @@ def finalise_free_order(order_id: UUID, now: datetime | None = None) -> str:
 
 
 def _refund_late_payment(payment: Payment) -> None:
-    """The buyer paid but the seats were gone: send the money back."""
-    provider = get_provider()
-    try:
-        payment.refund_reference = provider.refund(payment.session_id, payment.amount_minor)
-        payment.status = Payment.REFUNDED
-    except ProviderError:
-        # The order is already marked refunded; a person can retry the refund from the order.
-        logger.error("automatic refund failed", extra={"payment_id": str(payment.pk)})
-        payment.status = Payment.SUCCEEDED
-    payment.save(update_fields=["refund_reference", "status", "updated_at"])
+    """The buyer paid but got nothing: send the money back (a purchase-error refund).
+
+    The refund is saved first. If the provider fails, it is retried later and then queued for
+    staff, so the order is never left half done.
+    """
+    refunds.refund_purchase_error(payment, "Paid, but the seats were no longer available.")
 
 
 def handle_event(event: ProviderEvent, provider_name: str, now: datetime | None = None) -> str:

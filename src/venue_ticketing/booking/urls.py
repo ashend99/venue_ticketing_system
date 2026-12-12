@@ -16,6 +16,13 @@ urlpatterns = [
     path("orders/<uuid:order_id>/resend", views.ResendView.as_view()),
     path("orders/<uuid:order_id>/tickets.pdf", views.TicketsPdfView.as_view()),
     path("orders/<uuid:order_id>/tickets/<uuid:ticket_id>/qr.svg", views.TicketQrView.as_view()),
+    path("orders/<uuid:order_id>/cancel-code", views.CancelCodeView.as_view()),
+    path("orders/<uuid:order_id>/cancel", views.CancelView.as_view()),
+    path(
+        "orders/<uuid:order_id>/postponement-refund-code",
+        views.PostponementRefundCodeView.as_view(),
+    ),
+    path("orders/<uuid:order_id>/postponement-refund", views.PostponementRefundView.as_view()),
     path("my-tickets/email-link", views.MyTicketsEmailLinkView.as_view()),
     path("my-tickets", views.MyTicketsView.as_view()),
 ]

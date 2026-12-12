@@ -16,4 +16,5 @@ export const SALE_STATUS_LABEL: Record<string, string> = {
   closed: 'Sales closed',
   paused: 'Sales paused',
   cancelled: 'Cancelled',
+  postponed: 'Postponed',
 }

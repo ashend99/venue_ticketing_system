@@ -5,6 +5,7 @@ import { api, ApiError } from '../api'
 import { formatDateTime, SALE_STATUS_LABEL } from '../format'
 import type { EventInfo, OccurrenceInfo, VenueTree } from '../types'
 import { useDisplaySettings } from '../useDisplaySettings'
+import ShowingActions from './ShowingActions'
 
 /** Events, their prices and dates, and publishing. */
 export default function EventsScreen() {
@@ -210,6 +211,12 @@ export default function EventsScreen() {
                   <button type="button" onClick={() => void act(o, 'resume', 'Sales resumed.')}>
                     Resume sales
                   </button>
+                )}
+                {o.status && o.status !== 'draft' && (
+                  <ShowingActions
+                    occurrence={o}
+                    onChanged={() => void fetchAll().then(apply, fail)}
+                  />
                 )}
               </li>
             ))}

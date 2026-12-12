@@ -68,7 +68,7 @@ def correct_email(order_id: UUID, new_email: str, actor: User) -> tuple[Order, s
         ]
     )
     now = db_now()
-    for item in order.items.all():
+    for item in order.items.filter(cancelled_at__isnull=True):
         void_tickets(item)
         issue_ticket(item, order.occurrence, now)
     record(
@@ -142,7 +142,11 @@ def start_seat_change(
     now = now or db_now()
     order = _paid_order(order_id)
     _expire_lapsed(order, now)
-    item = order.items.select_related("occurrence_seat").filter(seat_key=old_seat_key).first()
+    item = (
+        order.items.select_related("occurrence_seat")
+        .filter(seat_key=old_seat_key, cancelled_at__isnull=True)
+        .first()
+    )
     if item is None:
         raise BookingError(
             "seat_not_in_order", "That seat is not part of this order.", [old_seat_key]

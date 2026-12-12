@@ -63,8 +63,11 @@ class PaymentProvider(Protocol):
     def verify_webhook(self, headers: dict[str, str], body: bytes) -> ProviderEvent:
         """Check the signature and return the event, or raise InvalidSignatureError."""
 
-    def refund(self, session_id: str, amount_minor: int) -> str:
-        """Return money for a payment. Returns the provider's refund reference."""
+    def refund(self, session_id: str, amount_minor: int, idempotency_key: str) -> str:
+        """Return money for a payment. Returns the provider's refund reference.
+
+        Asking twice with the same ``idempotency_key`` must pay once and return the same reference.
+        """
 
 
 class FakeProvider:
@@ -76,6 +79,9 @@ class FakeProvider:
     # Test switches: make the next call fail, as a provider outage would.
     fail_checkout = False
     fail_refund = False
+    # What the fake "paid out", so tests can check that nothing is paid twice.
+    refunds_made: dict[str, str] = {}
+    refund_calls_paid = 0
 
     def _sign(self, body: bytes) -> str:
         return hmac.new(settings.FAKE_PROVIDER_SECRET.encode(), body, hashlib.sha256).hexdigest()
@@ -128,11 +134,14 @@ class FakeProvider:
             data["currency_code"],
         )
 
-    def refund(self, session_id: str, amount_minor: int) -> str:
-        """Pretend to return the money."""
+    def refund(self, session_id: str, amount_minor: int, idempotency_key: str) -> str:
+        """Pretend to return the money. The same key always gives the same reference."""
         if self.fail_refund:
             raise ProviderError("Refund failed.")
-        return f"refund_{uuid.uuid4().hex}"
+        if idempotency_key not in self.refunds_made:
+            self.refunds_made[idempotency_key] = f"refund_{uuid.uuid4().hex}"
+            self.refund_calls_paid += 1
+        return self.refunds_made[idempotency_key]
 
 
 _providers: dict[str, PaymentProvider] = {"fake": FakeProvider()}

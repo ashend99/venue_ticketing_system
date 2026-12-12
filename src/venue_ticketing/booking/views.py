@@ -34,8 +34,8 @@ from venue_ticketing.payments import services as payments
 from venue_ticketing.tickets.models import Ticket
 from venue_ticketing.tickets.render import order_pdf, qr_svg
 
-from . import access, emails, services
-from .models import Contact, Hold, IdempotencyRecord, Order, TicketListLink
+from . import access, emails, flows, services
+from .models import Contact, Hold, IdempotencyRecord, Order, OrderCode, TicketListLink
 from .services import BookingError, hash_token
 
 
@@ -257,6 +257,44 @@ class HoldDetailView(Public):
 # ---- orders -------------------------------------------------------------------------------------
 
 
+def _cancellation_data(order: Order, tenant: TenantSettings) -> dict[str, Any]:
+    """Whether the buyer may cancel on the site, and what they would get back."""
+    quote = flows.site_cancel_quote(order)
+    return {
+        "available": quote.available,
+        "reason": quote.reason,
+        "percent": quote.percent,
+        "refund_minor": quote.refund_minor,
+        "refund_display": tenant.format_amount(quote.refund_minor),
+        "cutoff_at": quote.cutoff_at,
+    }
+
+
+def _postponement_data(order: Order, tenant: TenantSettings) -> dict[str, Any] | None:
+    """The postponement notice for this order's showing, with any refund on offer."""
+    plan = order.occurrence.postponements.first()
+    if plan is None or not (
+        order.occurrence.status == Occurrence.POSTPONED
+        or order.occurrence.starts_at == plan.new_starts_at
+    ):
+        return None
+    offer = flows.postponement_offer(order)
+    return {
+        "option": plan.option,
+        "old_starts_at": plan.old_starts_at,
+        "new_starts_at": plan.new_starts_at,
+        "message": plan.message,
+        "refund_offer": None
+        if offer is None
+        else {
+            "until": offer["until"],
+            "percent": offer["percent"],
+            "refund_minor": offer["refund_minor"],
+            "refund_display": tenant.format_amount(offer["refund_minor"]),
+        },
+    }
+
+
 def order_data(order: Order, with_tickets: bool = True) -> dict[str, Any]:
     """An order as the buyer sees it. Tickets (and their codes) only once it is paid."""
     tenant = TenantSettings.load()
@@ -283,10 +321,14 @@ def order_data(order: Order, with_tickets: bool = True) -> dict[str, Any]:
                 "tier": i.tier_name,
                 "price_minor": i.price_minor,
                 "price_display": tenant.format_amount(i.price_minor),
+                "cancelled": i.cancelled_at is not None,
+                "refunded_minor": i.refunded_minor,
             }
             for i in order.items.all()
         ],
         "tickets": [],
+        "cancellation": _cancellation_data(order, tenant),
+        "postponement": _postponement_data(order, tenant),
     }
     if with_tickets and order.status == Order.PAID:
         data["tickets"] = [
@@ -525,3 +567,74 @@ class MyTicketsView(Public):
         if new_session:
             access.set_list_cookie(response, email)
         return response
+
+
+class CodeInput(serializers.Serializer[Any]):
+    """The six-digit code from the email."""
+
+    code = serializers.CharField(max_length=12)
+
+
+class CancelCodeView(Public):
+    """Email a code that confirms cancelling on the site."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "email_link"
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    def post(self, request: Request, order_id: UUID) -> Response:
+        """Send the code, if the buyer may cancel this order on the site."""
+        order = access.resolve_order(request, order_id)
+        emails.send_code(
+            order, OrderCode.CANCEL, flows.start_buyer_request(order, OrderCode.CANCEL)
+        )
+        return Response({"status": "sent"})
+
+
+class CancelView(Public):
+    """Cancel on the site under the rules saved with the order."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "hold"
+
+    @extend_schema(request=CodeInput, responses=OpenApiTypes.OBJECT)
+    def post(self, request: Request, order_id: UUID) -> Response:
+        """Cancel the whole order and refund the share the rules allow."""
+        data = CodeInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        order = access.resolve_order(request, order_id)
+        quote = flows.buyer_cancel(order.pk, data.validated_data["code"])
+        emails.notify_cancelled(order)
+        return Response({"status": "cancelled", "refund_minor": quote.refund_minor})
+
+
+class PostponementRefundCodeView(Public):
+    """Email a code that confirms taking a postponement refund."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "email_link"
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    def post(self, request: Request, order_id: UUID) -> Response:
+        """Send the code, if a refund is on offer for this order."""
+        order = access.resolve_order(request, order_id)
+        code = flows.start_buyer_request(order, OrderCode.POSTPONEMENT_REFUND)
+        emails.send_code(order, OrderCode.POSTPONEMENT_REFUND, code)
+        return Response({"status": "sent"})
+
+
+class PostponementRefundView(Public):
+    """Take the refund a postponement offered."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "hold"
+
+    @extend_schema(request=CodeInput, responses=OpenApiTypes.OBJECT)
+    def post(self, request: Request, order_id: UUID) -> Response:
+        """Cancel the order and refund it by the rule of the offer, once."""
+        data = CodeInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        order = access.resolve_order(request, order_id)
+        offer = flows.buyer_postponement_refund(order.pk, data.validated_data["code"])
+        emails.notify_cancelled(order)
+        return Response({"status": "refunded", "refund_minor": offer["refund_minor"]})

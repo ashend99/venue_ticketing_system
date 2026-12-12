@@ -45,6 +45,13 @@ def occurrence_data(occurrence: Occurrence, staff: bool = False) -> dict[str, An
         "sales_close_at": occurrence.sales_close_at,
         "sale_status": services.sale_status(occurrence, staff=staff),
     }
+    if occurrence.status == Occurrence.POSTPONED:
+        # Buyers see why sales stopped, and the new date once there is one.
+        plan = occurrence.postponements.first()
+        data["postponement"] = {
+            "new_starts_at": plan.new_starts_at if plan else None,
+            "message": plan.message if plan else "",
+        }
     if staff:
         data["status"] = occurrence.status
         data["staff_sales_open_at"] = occurrence.staff_sales_open_at
@@ -63,7 +70,9 @@ def event_data(event: Event, staff: bool = False) -> dict[str, Any]:
     visible = (
         event.occurrences.all()
         if staff
-        else event.occurrences.filter(status__in=[Occurrence.PUBLISHED, Occurrence.PAUSED])
+        else event.occurrences.filter(
+            status__in=[Occurrence.PUBLISHED, Occurrence.PAUSED, Occurrence.POSTPONED]
+        )
     )
     occurrences = visible.select_related("room__location")
     return {

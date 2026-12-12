@@ -230,6 +230,8 @@ def publish_problems(occurrence: Occurrence, now: datetime | None = None) -> lis
     problems: list[Problem] = []
     if occurrence.status == Occurrence.CANCELLED:
         return [Problem("cancelled", "This date has been cancelled.")]
+    if occurrence.status == Occurrence.POSTPONED:
+        return [Problem("postponed", "This date was postponed. Set its new date to resume.")]
     if occurrence.starts_at <= now:
         problems.append(Problem("past", "The start must be in the future."))
     layout = occurrence.layout
@@ -493,6 +495,8 @@ def sale_status(occurrence: Occurrence, now: datetime | None = None, staff: bool
         return "draft"
     if occurrence.status == Occurrence.CANCELLED:
         return "cancelled"
+    if occurrence.status == Occurrence.POSTPONED:
+        return "postponed"
     if occurrence.status == Occurrence.PAUSED:
         return "paused"
     now = now or db_now()

@@ -15,6 +15,10 @@ from venue_ticketing.booking import services
 from venue_ticketing.booking.models import Hold, Order
 from venue_ticketing.catalog import services as catalog
 from venue_ticketing.catalog.models import Occurrence
+from venue_ticketing.core.models import TenantSettings
+from venue_ticketing.payments import services as payments
+from venue_ticketing.payments.models import Payment
+from venue_ticketing.payments.providers import get_provider
 
 
 def on_sale_occurrence(price_front: int = 5000, price_back: int = 3000) -> Occurrence:
@@ -61,3 +65,39 @@ def paid_order(
     services.finalise_paid_order(order.pk)
     order.refresh_from_db()
     return order, token
+
+
+def paid_online_token(
+    keys: list[str] | None = None, who: int = 1, occurrence: Occurrence | None = None
+) -> tuple[Order, Payment, str]:
+    """An order paid through the (fake) provider, with its payment and order link token."""
+    order, token = pending_order(keys, who, occurrence)
+    payments.start_checkout(order.pk, "https://shop/return")
+    payment = order.payments.get()
+    provider = get_provider()
+    headers, body = provider.make_webhook(
+        payment.session_id, payment.amount_minor, payment.currency_code
+    )
+    payments.handle_event(provider.verify_webhook(headers, body), "fake")
+    order.refresh_from_db()
+    payment.refresh_from_db()
+    return order, payment, token
+
+
+def paid_online(
+    keys: list[str] | None = None, who: int = 1, occurrence: Occurrence | None = None
+) -> tuple[Order, Payment]:
+    """An order paid through the (fake) provider, so there is real money that can be refunded."""
+    order, payment, _ = paid_online_token(keys, who, occurrence)
+    return order, payment
+
+
+def policy_on(rules: list[dict[str, int]] | None = None) -> None:
+    """Turn on cancelling on the site, with 100% until 72 hours before and 50% until 24."""
+    tenant = TenantSettings.load()
+    tenant.site_cancellation_enabled = True
+    tenant.site_cancellation_rules = rules or [
+        {"hours_before": 72, "percent": 100},
+        {"hours_before": 24, "percent": 50},
+    ]
+    tenant.save()

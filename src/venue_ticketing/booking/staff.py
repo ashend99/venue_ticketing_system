@@ -24,7 +24,8 @@ from venue_ticketing.approvals import services as approvals
 from venue_ticketing.approvals.models import ApprovalRequest
 from venue_ticketing.audit.services import record
 from venue_ticketing.core.models import TenantSettings
-from venue_ticketing.payments import services as payments
+from venue_ticketing.payments import refunds, services as payments
+from venue_ticketing.payments.models import Refund
 
 from . import corrections, emails
 from .models import Order, SeatChange
@@ -56,8 +57,12 @@ def authorise(user: User, action: str, approval_id: str | None) -> None:
 
     Call inside the action's transaction, so an action that fails does not use up the approval.
     """
-    if mode_for(user, action) == ALLOWED:
+    mode = mode_for(user, action)
+    if mode == ALLOWED:
         return
+    if mode != NEEDS_APPROVAL:
+        # Not an approval question at all: this role may never do it.
+        raise PermissionDenied("Your role is not allowed to do this.")
     if not approval_id:
         raise PermissionDenied("This action needs a manager's approval.", code=APPROVAL_REQUIRED)
     approval = ApprovalRequest.objects.filter(pk=approval_id).first()
@@ -106,6 +111,25 @@ def change_data(change: SeatChange) -> dict[str, Any]:
     }
 
 
+def refund_data(refund: Refund) -> dict[str, Any]:
+    """A refund for the order page and the staff queue."""
+    return {
+        "id": str(refund.pk),
+        "order_id": str(refund.order_id),
+        "reference": refund.order.reference,
+        "route": refund.route,
+        "status": refund.status,
+        "amount_minor": refund.amount_minor,
+        "amount_display": TenantSettings.load().format_amount(refund.amount_minor),
+        "reason": refund.reason,
+        "seat_keys": refund.seat_keys,
+        "attempts": refund.attempts,
+        "last_error": refund.last_error,
+        "manual_reference": refund.manual_reference,
+        "created_at": refund.created_at,
+    }
+
+
 def staff_order_data(order: Order) -> dict[str, Any]:
     """An order with its tickets and seat changes."""
     return {
@@ -114,6 +138,8 @@ def staff_order_data(order: Order) -> dict[str, Any]:
         "contact_name": order.contact.name,
         "paid_at": order.paid_at,
         "seat_changes": [change_data(c) for c in order.seat_changes.order_by("-created_at")],
+        "refunds": [refund_data(r) for r in order.refunds.order_by("created_at")],
+        "refundable_minor": refunds.refundable_left(order.pk),
     }
 
 

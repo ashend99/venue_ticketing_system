@@ -182,6 +182,14 @@ PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", default="http://localhost:5173")
 PAYMENT_PROVIDER = env("PAYMENT_PROVIDER", default="fake")
 FAKE_PROVIDER_SECRET = env("FAKE_PROVIDER_SECRET", default="dev-only-fake-provider-secret")
 MAX_PAYMENT_ATTEMPTS = 3
+# A refund the provider keeps refusing goes to the staff queue after this many tries.
+MAX_REFUND_ATTEMPTS = 3
+# Emailed confirmation codes (cancel on the site, postponement refund).
+ORDER_CODE_MINUTES = 15
+ORDER_CODE_MAX_TRIES = 5
+# How many orders one cancellation batch handles, and how many emails one sending batch handles.
+CANCEL_BATCH_SIZE = 50
+NOTICE_BATCH_SIZE = 100
 # Keys that sign ticket QR codes: {key id: secret}. The first is used for new tickets; older
 # ones stay valid for checking. Real deployments set TICKET_SIGNING_KEY in the environment.
 TICKET_SIGNING_KEYS = {"k1": env("TICKET_SIGNING_KEY", default="dev-only-ticket-signing-key")}
@@ -195,6 +203,8 @@ ORDER_LINK_DAYS_AFTER_EVENT = 30
 CELERY_BEAT_SCHEDULE.update(
     {
         "expire-orders-and-holds": {"task": "booking.expire", "schedule": 60.0},
+        "retry-refunds": {"task": "payments.retry_refunds", "schedule": 120.0},
+        "resume-showing-jobs": {"task": "booking.resume_showing_jobs", "schedule": 180.0},
         "resend-missing-confirmations": {
             "task": "booking.send_missing_confirmations",
             "schedule": 300.0,

@@ -70,11 +70,13 @@ class Order(BaseModel):
     PAID = "paid"
     EXPIRED = "expired"
     REFUNDED = "refunded"  # paid too late and the seats were gone: money returned
+    CANCELLED = "cancelled"  # every ticket was cancelled (money is a separate matter)
     STATUSES = [
         (PENDING, "Waiting for payment"),
         (PAID, "Paid"),
         (EXPIRED, "Expired"),
         (REFUNDED, "Refunded"),
+        (CANCELLED, "Cancelled"),
     ]
 
     # A short code that can be read out over the phone.
@@ -96,6 +98,9 @@ class Order(BaseModel):
     paid_at = models.DateTimeField(null=True, blank=True)
     confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     payment_attempts = models.PositiveIntegerField(default=0)
+    # The site cancellation rules in force when the order was made, so a later change to the
+    # tenant's rules never alters them. Empty (null) when the policy was off at purchase.
+    cancellation_rules = models.JSONField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -112,6 +117,24 @@ class OrderItem(BaseModel):
     seat_key = models.CharField(max_length=64)
     tier_name = models.CharField(max_length=100)
     price_minor = models.PositiveIntegerField()
+    # Cancelling is separate from refunding: a cancelled seat is free again, and what was
+    # given back is counted per seat in ``refunded_minor``.
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_cause = models.CharField(max_length=20, blank=True)
+    refunded_minor = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(refunded_minor__lte=models.F("price_minor")),
+                name="refunded_within_price",
+            )
+        ]
+
+    @property
+    def is_cancelled(self) -> bool:
+        """Whether this seat was cancelled."""
+        return self.cancelled_at is not None
 
 
 class IdempotencyRecord(BaseModel):
@@ -180,3 +203,45 @@ class SeatChange(BaseModel):
     staff = models.ForeignKey(
         "accounts.User", null=True, on_delete=models.SET_NULL, related_name="+"
     )
+
+
+class OrderCode(BaseModel):
+    """A short code emailed to the buyer to confirm a cancellation or a postponement refund."""
+
+    CANCEL = "cancel"
+    POSTPONEMENT_REFUND = "postponement_refund"
+    PURPOSES = [(CANCEL, "Cancel on the site"), (POSTPONEMENT_REFUND, "Postponement refund")]
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="codes")
+    purpose = models.CharField(max_length=20, choices=PURPOSES)
+    code_hash = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+
+
+class PostponementNotice(BaseModel):
+    """One email about a postponement to one order. Makes sending resumable and listable.
+
+    ``sent_at`` is set before the email goes out, so an interrupted run never sends twice. A
+    failed send clears it and sets ``failed_at``, which puts the buyer on the call list.
+    """
+
+    ANNOUNCED = "announced"
+    DATE_SET = "date_set"
+    KINDS = [(ANNOUNCED, "Postponement announced"), (DATE_SET, "New date set")]
+
+    postponement = models.ForeignKey(
+        "catalog.Postponement", on_delete=models.CASCADE, related_name="notices"
+    )
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="notices")
+    kind = models.CharField(max_length=10, choices=KINDS, default=ANNOUNCED)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    failed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["postponement", "order", "kind"], name="one_notice_per_order_and_kind"
+            )
+        ]

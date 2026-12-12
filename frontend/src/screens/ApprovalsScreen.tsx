@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { api, ApiError } from '../api'
 import type { Approval } from '../types'
+import RefundQueue from './RefundQueue'
 
-/** Requests waiting for a decision, and the user's own requests. */
+/** Requests waiting for a decision, the user's own requests, and refunds that are stuck. */
 export default function ApprovalsScreen() {
   const [toDecide, setToDecide] = useState<Approval[]>([])
   const [mine, setMine] = useState<Approval[]>([])
@@ -81,6 +82,7 @@ export default function ApprovalsScreen() {
           ))}
         </ul>
       )}
+      <RefundQueue />
     </section>
   )
 }
