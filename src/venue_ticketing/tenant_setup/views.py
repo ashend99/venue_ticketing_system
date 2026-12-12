@@ -2,6 +2,7 @@
 
 from typing import Any, cast
 
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.request import Request
@@ -41,12 +42,12 @@ class SetupView(APIView):
 
     permission_classes = [has_action("settings.manage")]
 
-    @extend_schema(responses=serializers.DictField())
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
         """Return the checklist."""
         return Response(_state())
 
-    @extend_schema(request=serializers.DictField(), responses=serializers.DictField())
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request) -> Response:
         """Change organisation settings."""
         # A DictField refuses anything that is not an object, with a clean 400.
@@ -62,7 +63,7 @@ class GoLiveView(APIView):
 
     permission_classes = [has_action("settings.manage")]
 
-    @extend_schema(request=None, responses=serializers.DictField())
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request) -> Response:
         """Go live, or say what is still open."""
         _, error = guarded(lambda: services.go_live(cast(User, request.user)), (SetupError,))

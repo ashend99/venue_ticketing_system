@@ -3,6 +3,7 @@
 from datetime import datetime, time
 from typing import Any, cast
 
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
@@ -90,7 +91,7 @@ class PublicEventListView(APIView):
     authentication_classes: list[type] = []
     permission_classes = [AllowAny]
 
-    @extend_schema(responses=serializers.ListField())
+    @extend_schema(operation_id="events_list", responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
         """Events with at least one published date."""
         return Response([event_data(e) for e in services.visible_events()])
@@ -102,7 +103,7 @@ class PublicEventDetailView(APIView):
     authentication_classes: list[type] = []
     permission_classes = [AllowAny]
 
-    @extend_schema(responses=serializers.DictField())
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, event_id: str) -> Response:
         """The event, or 404 when it has no published date."""
         event = services.visible_events().filter(pk=event_id).first()
@@ -128,12 +129,12 @@ class EventListView(APIView):
 
     permission_classes = [has_action("event.manage")]
 
-    @extend_schema(responses=serializers.ListField())
+    @extend_schema(operation_id="admin_events_list", responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
         """Every event, drafts included."""
         return Response([event_data(e, staff=True) for e in Event.objects.all()])
 
-    @extend_schema(request=EventInput, responses={201: serializers.DictField()})
+    @extend_schema(request=EventInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
         """Create an event, with prices copied from the templates."""
         data = EventInput(data=request.data)
@@ -156,13 +157,13 @@ class EventDetailView(APIView):
 
     permission_classes = [has_action("event.manage")]
 
-    @extend_schema(responses=serializers.DictField())
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, event_id: str) -> Response:
         """The event with all its dates."""
         event = Event.objects.filter(pk=event_id).first()
         return Response(event_data(event, True)) if event else not_found()
 
-    @extend_schema(request=EventInput, responses=serializers.DictField())
+    @extend_schema(request=EventInput, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request, event_id: str) -> Response:
         """Change the description, image, sales rule or single/multiple setting."""
         event = Event.objects.filter(pk=event_id).first()
@@ -197,7 +198,7 @@ class TierCreateView(APIView):
 
     permission_classes = [has_action("event.manage")]
 
-    @extend_schema(request=TierInput, responses={201: serializers.DictField()})
+    @extend_schema(request=TierInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, event_id: str) -> Response:
         """Create the tier."""
         event = Event.objects.filter(pk=event_id).first()
@@ -222,7 +223,7 @@ class TierDetailView(APIView):
 
     permission_classes = [has_action("event.manage")]
 
-    @extend_schema(request=TierInput, responses=serializers.DictField())
+    @extend_schema(request=TierInput, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request, tier_id: str) -> Response:
         """New seats use the new price; existing seats keep theirs."""
         tier = PriceTier.objects.filter(pk=tier_id).first()
@@ -244,13 +245,13 @@ class PriceTemplateView(APIView):
 
     permission_classes = [has_action("event.manage")]
 
-    @extend_schema(responses=serializers.ListField())
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
         """List the templates."""
         settings = TenantSettings.load()
         return Response([_tier(t, settings) for t in PriceTier.objects.filter(event__isnull=True)])
 
-    @extend_schema(request=TierInput, responses={201: serializers.DictField()})
+    @extend_schema(request=TierInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
         """Add a template tier."""
         data = TierInput(data=request.data)
@@ -279,7 +280,7 @@ class SectionPriceView(APIView):
 
     permission_classes = [has_action("event.manage")]
 
-    @extend_schema(request=SectionPriceInput, responses=serializers.DictField())
+    @extend_schema(request=SectionPriceInput, responses=OpenApiTypes.OBJECT)
     def put(self, request: Request, event_id: str) -> Response:
         """Save the assignments."""
         event = Event.objects.filter(pk=event_id).first()
@@ -323,7 +324,7 @@ class OccurrenceCreateView(APIView):
 
     permission_classes = [has_action("event.manage")]
 
-    @extend_schema(request=OccurrenceInput, responses={201: serializers.DictField()})
+    @extend_schema(request=OccurrenceInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, event_id: str) -> Response:
         """Create a draft."""
         event = Event.objects.filter(pk=event_id).first()
@@ -355,7 +356,7 @@ class BulkScheduleView(APIView):
 
     permission_classes = [has_action("event.manage")]
 
-    @extend_schema(request=BulkInput, responses={201: serializers.DictField()})
+    @extend_schema(request=BulkInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, event_id: str) -> Response:
         """Create the drafts."""
         event = Event.objects.filter(pk=event_id).first()
@@ -390,7 +391,7 @@ class OccurrenceDetailView(APIView):
 
     permission_classes = [has_action("event.manage")]
 
-    @extend_schema(request=OccurrenceChangeInput, responses=serializers.DictField())
+    @extend_schema(request=OccurrenceChangeInput, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request, occurrence_id: str) -> Response:
         """Move the date. It keeps its ID."""
         occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
@@ -431,7 +432,7 @@ class _OccurrenceAction(APIView):
         """Do the action. Overridden by each view."""
         raise NotImplementedError  # pragma: no cover - each view supplies its own
 
-    @extend_schema(request=None, responses=serializers.DictField())
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, occurrence_id: str) -> Response:
         """Find the date and run the action."""
         occurrence = Occurrence.objects.filter(pk=occurrence_id).first()

@@ -63,3 +63,85 @@ export interface Approval {
   decided_by_email: string | null
   decision_note: string
 }
+
+export interface SetupItem {
+  key: string
+  label: string
+  required: boolean
+  done: boolean
+  available: boolean
+  hint: string
+}
+
+export interface SetupState {
+  live: boolean
+  items: SetupItem[]
+  settings: Record<string, string | boolean>
+}
+
+export interface LayoutSummary {
+  id: string
+  name: string
+  kind: string
+  seat_count: number
+  out_of_service_count: number
+  accepted: boolean
+  locked: boolean
+  copied_from: string | null
+}
+
+export interface RoomNode {
+  id: string
+  name: string
+  gap_minutes: number
+  layouts: LayoutSummary[]
+}
+
+export interface LocationNode {
+  id: string
+  name: string
+  address: string
+  rooms: RoomNode[]
+}
+
+export interface VenueTree {
+  levels: { show_locations: boolean; show_rooms: boolean; show_layouts: boolean }
+  locations: LocationNode[]
+}
+
+export interface Tier {
+  id: string
+  name: string
+  amount_minor: number
+  amount_display: string
+}
+
+export interface OccurrenceInfo {
+  id: string
+  room: string
+  location: string
+  layout_id: string
+  starts_at: string
+  ends_at: string
+  sale_status: 'draft' | 'coming_soon' | 'on_sale' | 'closed' | 'paused' | 'cancelled'
+  status?: 'draft' | 'published' | 'paused' | 'cancelled'
+  problems?: { code: string; message: string }[]
+  clashes?: string[]
+}
+
+export interface EventInfo {
+  id: string
+  name: string
+  description: string
+  image_url: string
+  schedule_mode: 'single' | 'multiple'
+  default_layout_id: string | null
+  tiers: Tier[]
+  section_prices: Record<string, string>
+  occurrences: OccurrenceInfo[]
+}
+
+export interface DisplaySettings {
+  tenant_name: string
+  time_zone: string
+}

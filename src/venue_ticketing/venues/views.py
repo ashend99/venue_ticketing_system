@@ -2,6 +2,7 @@
 
 from typing import Any, cast
 
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
@@ -38,7 +39,7 @@ class VenueTreeView(APIView):
 
     permission_classes = [has_action("layout.manage")]
 
-    @extend_schema(responses=serializers.DictField())
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
         """Return the whole tree."""
         tree = [
@@ -89,7 +90,7 @@ class LocationCreateView(APIView):
 
     permission_classes = [has_action("layout.manage")]
 
-    @extend_schema(request=LocationInput, responses={201: serializers.DictField()})
+    @extend_schema(request=LocationInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
         """Create a location."""
         data = LocationInput(data=request.data)
@@ -108,7 +109,7 @@ class RoomCreateView(APIView):
 
     permission_classes = [has_action("layout.manage")]
 
-    @extend_schema(request=RoomInput, responses={201: serializers.DictField()})
+    @extend_schema(request=RoomInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
         """Create a room in a location."""
         data = RoomInput(data=request.data)
@@ -131,7 +132,7 @@ class RoomDetailView(APIView):
 
     permission_classes = [has_action("layout.manage")]
 
-    @extend_schema(request=RoomInput, responses=serializers.DictField())
+    @extend_schema(request=RoomInput, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request, room_id: str) -> Response:
         """Update the room."""
         room = Room.objects.filter(pk=room_id).first()
@@ -151,7 +152,7 @@ class LayoutCreateView(APIView):
 
     permission_classes = [has_action("layout.manage")]
 
-    @extend_schema(request=LayoutInput, responses={201: serializers.DictField()})
+    @extend_schema(request=LayoutInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
         """Create an empty layout. Its seats come from a seat list."""
         data = LayoutInput(data=request.data)
@@ -172,7 +173,7 @@ class SeatListView(APIView):
 
     permission_classes = [has_action("layout.manage")]
 
-    @extend_schema(request=serializers.DictField(), responses=serializers.DictField())
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def put(self, request: Request, layout_id: str) -> Response:
         """Apply the seat list; the answer says which layout holds the seats now."""
         layout = Layout.objects.filter(pk=layout_id).first()
@@ -191,7 +192,7 @@ class AcceptLayoutView(APIView):
 
     permission_classes = [has_action("layout.manage")]
 
-    @extend_schema(request=None, responses=serializers.DictField())
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, layout_id: str) -> Response:
         """Mark the layout accepted."""
         layout = Layout.objects.filter(pk=layout_id).first()
@@ -208,7 +209,7 @@ class CopyLayoutView(APIView):
 
     permission_classes = [has_action("layout.manage")]
 
-    @extend_schema(request=None, responses={201: serializers.DictField()})
+    @extend_schema(request=None, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, layout_id: str) -> Response:
         """Copy the layout with all its seats."""
         layout = Layout.objects.filter(pk=layout_id).first()
@@ -234,7 +235,7 @@ class SeatServiceView(APIView):
 
     permission_classes = [has_action("seat.mark_out_of_service")]
 
-    @extend_schema(request=ServiceInput, responses=serializers.DictField())
+    @extend_schema(request=ServiceInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request) -> Response:
         """Change the seats' service status."""
         data = ServiceInput(data=request.data)
@@ -260,7 +261,7 @@ class PublicLayoutView(APIView):
     authentication_classes: list[type] = []
     permission_classes = [AllowAny]
 
-    @extend_schema(responses=serializers.DictField())
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, layout_id: str) -> Response:
         """Return sections and seats in seat order."""
         layout = Layout.objects.select_related("room__location").filter(pk=layout_id).first()
