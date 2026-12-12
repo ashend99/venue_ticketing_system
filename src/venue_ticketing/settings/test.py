@@ -11,6 +11,7 @@ os.environ.setdefault("DJANGO_SECRET_KEY", "test-only-secret-key-not-for-real-us
 os.environ.setdefault(
     "DATABASE_URL", "postgres://postgres:postgres@localhost:5432/venue_ticketing_test"
 )
+os.environ.setdefault("TOTP_ENCRYPTION_KEY", "ZGV2LW9ubHktdG90cC1rZXktZG8tbm90LXVzZS0xMjM=")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/1")
 
 from .base import *  # noqa: F403

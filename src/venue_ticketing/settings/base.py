@@ -45,6 +45,10 @@ AUTH_USER_MODEL = "accounts.User"
 # Sign-in protection: too many wrong passwords lock the account for a while.
 AUTH_MAX_FAILED_ATTEMPTS = 5
 AUTH_LOCKOUT_MINUTES = 15
+# Second sign-in step (one-time codes from an authenticator app).
+TOTP_ENCRYPTION_KEY = env("TOTP_ENCRYPTION_KEY")  # Fernet key; see .env.example
+SECOND_STEP_PENDING_SECONDS = 300  # time allowed between the password and the code
+RECOVERY_CODE_COUNT = 8
 
 ROOT_URLCONF = "venue_ticketing.urls"
 WSGI_APPLICATION = "venue_ticketing.wsgi.application"
@@ -84,7 +88,7 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     # Secure by default: an endpoint must say explicitly that it is public.
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
-    "DEFAULT_THROTTLE_RATES": {"login": "10/min"},
+    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "second_step": "10/min"},
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
 }

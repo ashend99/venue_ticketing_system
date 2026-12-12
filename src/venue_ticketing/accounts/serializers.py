@@ -24,5 +24,25 @@ class UserSerializer(serializers.ModelSerializer[User]):
 class LoginResponseSerializer(serializers.Serializer[dict[str, object]]):
     """What sign-in answers: a status and, once fully signed in, the user."""
 
-    status = serializers.ChoiceField(choices=["ok", "second_step_required"])
+    status = serializers.ChoiceField(choices=["ok", "second_step_required", "enrolment_required"])
+    user = UserSerializer(required=False)
+
+
+class CodeSerializer(serializers.Serializer[dict[str, str]]):
+    """A one-time code or a recovery code."""
+
+    code = serializers.CharField(max_length=32, trim_whitespace=True)
+
+
+class EnrolmentSerializer(serializers.Serializer[dict[str, str]]):
+    """What the user adds to an authenticator app."""
+
+    secret = serializers.CharField()
+    otpauth_uri = serializers.CharField()
+
+
+class RecoveryCodesSerializer(serializers.Serializer[dict[str, object]]):
+    """The recovery codes, shown once when the app is confirmed."""
+
+    recovery_codes = serializers.ListField(child=serializers.CharField())
     user = UserSerializer(required=False)

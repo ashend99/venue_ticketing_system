@@ -2,8 +2,10 @@
 
 from typing import cast
 
+from django.conf import settings
 from django.contrib.auth import login, logout
 from django.middleware.csrf import get_token
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -12,9 +14,59 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from . import second_step
 from .models import User
-from .serializers import LoginResponseSerializer, LoginSerializer, UserSerializer
+from .serializers import (
+    CodeSerializer,
+    EnrolmentSerializer,
+    LoginResponseSerializer,
+    LoginSerializer,
+    RecoveryCodesSerializer,
+    UserSerializer,
+)
 from .services import InvalidCredentials, authenticate_password
+
+PENDING_USER_KEY = "pending_second_step_user"
+PENDING_TIME_KEY = "pending_second_step_at"
+PENDING_MESSAGE = "Sign in with your password first."
+
+
+def _remember_pending(request: Request, user: User) -> None:
+    """Remember in the session that this user passed the password check."""
+    request.session[PENDING_USER_KEY] = str(user.pk)
+    request.session[PENDING_TIME_KEY] = timezone.now().timestamp()
+
+
+def _forget_pending(request: Request) -> None:
+    request.session.pop(PENDING_USER_KEY, None)
+    request.session.pop(PENDING_TIME_KEY, None)
+
+
+def _pending_user(request: Request) -> User | None:
+    """Return the user who passed the password check a moment ago, if any."""
+    user_id = request.session.get(PENDING_USER_KEY)
+    started = request.session.get(PENDING_TIME_KEY)
+    if not user_id or started is None:
+        return None
+    if timezone.now().timestamp() - started > settings.SECOND_STEP_PENDING_SECONDS:
+        _forget_pending(request)
+        return None
+    return User.objects.filter(pk=user_id, is_active=True).first()
+
+
+def _acting_user(request: Request) -> User | None:
+    """The signed-in user, or the user waiting to finish the second step."""
+    if request.user.is_authenticated:
+        return request.user
+    return _pending_user(request)
+
+
+def _sign_in(request: Request, user: User) -> Response:
+    """Complete the sign-in and start a fresh session."""
+    _forget_pending(request)
+    login(request._request, user, backend="django.contrib.auth.backends.ModelBackend")
+    return Response({"status": "ok", "user": UserSerializer(user).data})
+
 
 INVALID_MESSAGE = "The email or password is wrong, or the account is temporarily unavailable."
 
@@ -56,11 +108,14 @@ class LoginView(APIView):
             return Response({"detail": INVALID_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
 
         if user.second_step_required:
-            # The second step is completed by a later endpoint. Nothing is signed in until then.
-            return Response({"status": "second_step_required"})
+            # Nothing is signed in until the second step is done. The session only remembers
+            # that the password was right, for a short time.
+            _remember_pending(request, user)
+            if second_step.has_confirmed_device(user):
+                return Response({"status": "second_step_required"})
+            return Response({"status": "enrolment_required"})
 
-        login(request._request, user, backend="django.contrib.auth.backends.ModelBackend")
-        return Response({"status": "ok", "user": UserSerializer(user).data})
+        return _sign_in(request, user)
 
 
 class LogoutView(APIView):
@@ -84,3 +139,80 @@ class MeView(APIView):
     def get(self, request: Request) -> Response:
         """Return the signed-in user."""
         return Response(UserSerializer(cast(User, request.user)).data)
+
+
+class SecondStepView(APIView):
+    """Finish signing in with a one-time code or a recovery code."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "second_step"
+
+    @extend_schema(
+        request=CodeSerializer,
+        responses={200: LoginResponseSerializer, 401: OpenApiResponse(description="Rejected")},
+    )
+    def post(self, request: Request) -> Response:
+        """Check the code and sign the user in."""
+        serializer = CodeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = _pending_user(request)
+        if user is None:
+            return Response({"detail": PENDING_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
+        if user.is_locked():
+            return Response({"detail": INVALID_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
+        try:
+            second_step.verify_second_step(user, serializer.validated_data["code"])
+        except second_step.SecondStepError:
+            user.register_failed_login()
+            return Response({"detail": INVALID_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
+        user.reset_failed_logins()
+        return _sign_in(request, user)
+
+
+class TotpSetupView(APIView):
+    """Start setting up an authenticator app. Works while signing in or when already signed in."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "second_step"
+
+    @extend_schema(request=None, responses={200: EnrolmentSerializer})
+    def post(self, request: Request) -> Response:
+        """Return the secret and the link for the authenticator app."""
+        user = _acting_user(request)
+        if user is None:
+            return Response({"detail": PENDING_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
+        try:
+            enrolment = second_step.begin_enrolment(user)
+        except second_step.SecondStepError as error:
+            return Response({"detail": str(error)}, status=status.HTTP_409_CONFLICT)
+        return Response({"secret": enrolment.secret, "otpauth_uri": enrolment.otpauth_uri})
+
+
+class TotpConfirmView(APIView):
+    """Confirm the authenticator app with a first code. Returns the recovery codes once."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "second_step"
+
+    @extend_schema(request=CodeSerializer, responses={200: RecoveryCodesSerializer})
+    def post(self, request: Request) -> Response:
+        """Confirm the setup and, for someone still signing in, finish signing in."""
+        serializer = CodeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        signed_in = request.user.is_authenticated
+        user = _acting_user(request)
+        if user is None:
+            return Response({"detail": PENDING_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
+        try:
+            codes = second_step.confirm_enrolment(user, serializer.validated_data["code"])
+        except second_step.SecondStepError as error:
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        body: dict[str, object] = {"recovery_codes": codes}
+        if not signed_in:
+            _sign_in(request, user)
+            body["user"] = UserSerializer(user).data
+        return Response(body)

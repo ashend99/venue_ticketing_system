@@ -66,3 +66,35 @@ class User(BaseModel, AbstractBaseUser):
             self.failed_login_count = 0
             self.locked_until = None
             self.save(update_fields=["failed_login_count", "locked_until", "updated_at"])
+
+
+class TotpDevice(BaseModel):
+    """A user's authenticator app, used for the second sign-in step.
+
+    The secret is stored encrypted. ``confirmed_at`` stays empty until the user proves they set
+    the app up by entering a code. ``last_used_step`` stops a code from being used twice.
+    """
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="totp_device")
+    secret_encrypted = models.TextField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_used_step = models.BigIntegerField(null=True, blank=True)
+
+    def __str__(self) -> str:
+        return f"Authenticator for {self.user.email}"
+
+    @property
+    def is_confirmed(self) -> bool:
+        """True once the user has proven the app works."""
+        return self.confirmed_at is not None
+
+
+class RecoveryCode(BaseModel):
+    """A one-time code for signing in when the authenticator app is lost. Stored as a hash."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="recovery_codes")
+    code_hash = models.CharField(max_length=64, db_index=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self) -> str:
+        return f"Recovery code for {self.user.email}"

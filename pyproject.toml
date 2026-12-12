@@ -9,16 +9,18 @@ requires-python = ">=3.12,<3.13"
 # Runtime dependencies. Ranges stop at the next minor/major release so upgrades are
 # deliberate; the exact versions that were tested are recorded in uv.lock.
 dependencies = [
-    "django>=5.2,<5.3",                    # Django 5.2 LTS: recent and stable, not the newest line
+    "django>=5.2,<5.3", # Django 5.2 LTS: recent and stable, not the newest line
     "djangorestframework>=3.16,<3.17",
-    "drf-spectacular>=0.28,<0.30",         # OpenAPI description, used to generate the frontend client
+    "drf-spectacular>=0.28,<0.30", # OpenAPI description, used to generate the frontend client
     "celery>=5.5,<6.0",
-    "redis>=5.2,<7.0",                     # Celery broker and cache client
-    "psycopg[binary]>=3.2,<4.0",           # PostgreSQL driver
-    "django-environ>=0.12,<0.13",          # settings read from environment variables / .env
-    "gunicorn>=23.0,<24.0",                # production web server
-    "prometheus-client>=0.21,<1.0",        # metrics exposed for the central observability stack
-    "python-json-logger>=3.2,<4.0",        # structured JSON logs
+    "redis>=5.2,<7.0", # Celery broker and cache client
+    "psycopg[binary]>=3.2,<4.0", # PostgreSQL driver
+    "django-environ>=0.12,<0.13", # settings read from environment variables / .env
+    "gunicorn>=23.0,<24.0", # production web server
+    "prometheus-client>=0.21,<1.0", # metrics exposed for the central observability stack
+    "python-json-logger>=3.2,<4.0", # structured JSON logs
+    "pyotp>=2.9,<3.0",                     # one-time codes for the second sign-in step
+    "cryptography>=44.0,<52.0",            # encrypts stored second-step secrets
 ]
 
 [project.optional-dependencies]
