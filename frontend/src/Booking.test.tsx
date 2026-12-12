@@ -1,0 +1,351 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import App from './App'
+import { resetApiState } from './api'
+import { mockApi } from './testHelpers'
+
+const ID = '11111111-1111-1111-1111-111111111111'
+const ORDER = '22222222-2222-2222-2222-222222222222'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resetApiState()
+  window.history.pushState({}, '', '/')
+})
+
+const display = {
+  'GET /display-settings': () => ({ json: { tenant_name: 'Riverside', time_zone: 'UTC' } }),
+}
+
+const event = {
+  id: ID,
+  name: 'Concert',
+  description: '',
+  image_url: '',
+  schedule_mode: 'single',
+  default_layout_id: 'l1',
+  tiers: [],
+  section_prices: {},
+  occurrences: [
+    {
+      id: 'o1',
+      room: 'Hall',
+      location: 'Main',
+      layout_id: 'l1',
+      starts_at: '2030-02-01T18:00:00Z',
+      ends_at: '2030-02-01T20:00:00Z',
+      sale_status: 'on_sale',
+    },
+  ],
+}
+
+const layout = {
+  id: 'l1',
+  name: 'Concert',
+  sections: [{ key: 'A', name: 'Front' }],
+  seats: [
+    { seat_key: 'A1', section: 'A', row: 'A', number: '1' },
+    { seat_key: 'A2', section: 'A', row: 'A', number: '2' },
+  ],
+}
+
+const hold = {
+  id: 'h1',
+  occurrence_id: 'o1',
+  expires_at: '2030-01-01T00:10:00Z',
+  seconds_left: 540,
+  items: [{ seat_key: 'A1', price_minor: 5000, price_display: 'Rs. 50.00' }],
+  total_minor: 5000,
+  total_display: 'Rs. 50.00',
+}
+
+const bookingRoutes = {
+  ...display,
+  [`GET /events/${ID}`]: () => ({ json: event }),
+  'GET /layouts/l1': () => ({ json: layout }),
+  'GET /occurrences/o1/availability': () => ({
+    json: { sale_status: 'on_sale', availability: 'AS' },
+  }),
+  'GET /holds/current': () => ({ status: 404, json: { code: 'no_hold' } }),
+}
+
+describe('seat selection and checkout', () => {
+  it('shows taken seats as unavailable and holds the chosen seat', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    const calls = mockApi({
+      ...bookingRoutes,
+      'POST /holds': () => ({ status: 201, json: hold }),
+    })
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Seat A2 unavailable' })).toBeDisabled()
+    fireEvent.click(await screen.findByRole('button', { name: 'Seat A1' }))
+    fireEvent.click(screen.getByRole('button', { name: /Hold 1 seat/ }))
+    expect(await screen.findByText('Total: Rs. 50.00')).toBeInTheDocument()
+    expect(calls.find((c) => c.key === 'POST /holds')?.body).toEqual({
+      occurrence: 'o1',
+      seat_keys: ['A1'],
+    })
+  })
+
+  it('names the seats that were taken when a hold clashes', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    mockApi({
+      ...bookingRoutes,
+      'POST /holds': () => ({
+        status: 409,
+        json: { code: 'seat_unavailable', detail: 'x', seat_keys: ['A1'] },
+      }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Seat A1' }))
+    fireEvent.click(screen.getByRole('button', { name: /Hold 1 seat/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('A1')
+  })
+
+  it('continues a running hold after a refresh, then releases it', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    const calls = mockApi({
+      ...bookingRoutes,
+      'GET /holds/current': () => ({ json: hold }),
+      'DELETE /holds/h1': () => ({ status: 204 }),
+    })
+    render(<App />)
+    expect(await screen.findByText('Held for 9 minutes')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Choose different seats' }))
+    await waitFor(() => expect(calls.some((c) => c.key === 'DELETE /holds/h1')).toBe(true))
+    expect(await screen.findByRole('button', { name: 'Seat A1' })).toBeInTheDocument()
+  })
+
+  it('needs an email and the terms before payment, then goes to the order page', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign, pathname: `/events/${ID}`, search: '' })
+    const calls = mockApi({
+      ...bookingRoutes,
+      'GET /holds/current': () => ({ json: hold }),
+      'POST /orders': () => ({
+        status: 201,
+        json: { id: ORDER, order_token: 'tok', payment: 'not_required' },
+      }),
+    })
+    render(<App />)
+    const pay = await screen.findByRole('button', { name: 'Continue to payment' })
+    expect(pay).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@b.co' } })
+    fireEvent.click(screen.getByLabelText('I accept the terms'))
+    fireEvent.click(pay)
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(`/orders/${ORDER}?token=tok`))
+    expect(calls.find((c) => c.key === 'POST /orders')?.body).toMatchObject({
+      hold: 'h1',
+      email: 'a@b.co',
+      terms_accepted: true,
+    })
+  })
+
+  it('goes to the payment page when the provider gave one', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign, pathname: `/events/${ID}`, search: '' })
+    mockApi({
+      ...bookingRoutes,
+      'GET /holds/current': () => ({ json: hold }),
+      'POST /orders': () => ({
+        status: 201,
+        json: { id: ORDER, order_token: 'tok', payment: 'ready', checkout_url: 'https://pay/x' },
+      }),
+    })
+    render(<App />)
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'a@b.co' } })
+    fireEvent.click(screen.getByLabelText('I accept the terms'))
+    fireEvent.click(screen.getByLabelText(/news about future events/))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to payment' }))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay/x'))
+  })
+
+  it('goes back to seat choice when the hold expired during checkout', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    mockApi({
+      ...bookingRoutes,
+      'GET /holds/current': () => ({ json: hold }),
+      'POST /orders': () => ({
+        status: 409,
+        json: { code: 'hold_expired', detail: 'Your seats were released.', seat_keys: [] },
+      }),
+    })
+    render(<App />)
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'a@b.co' } })
+    fireEvent.click(screen.getByLabelText('I accept the terms'))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to payment' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('released')
+    expect(screen.getByRole('button', { name: 'Seat A1' })).toBeInTheDocument()
+  })
+
+  it('shows the order page for a pending order and starts another payment', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}?token=tok`)
+    const assign = vi.fn()
+    vi.stubGlobal('location', {
+      ...window.location,
+      assign,
+      pathname: `/orders/${ORDER}`,
+      search: '?token=tok',
+    })
+    mockApi({ ...display, ...orderRoutes('pending'), ...retryRoute })
+    render(<App />)
+    expect(await screen.findByText(/Waiting for your payment/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Pay now' }))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay/retry'))
+  })
+
+  it('says so when payment cannot be restarted', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}`)
+    mockApi({
+      ...display,
+      ...orderRoutes('pending'),
+      [`POST /orders/${ORDER}/checkout`]: () => ({ json: { payment: 'payment_unavailable' } }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Pay now' }))
+    expect(await screen.findByText(/unavailable right now/)).toBeInTheDocument()
+  })
+})
+
+const retryRoute = {
+  [`POST /orders/${ORDER}/checkout?token=tok`]: () => ({
+    json: { payment: 'ready', checkout_url: 'https://pay/retry' },
+  }),
+}
+
+function orderRoutes(status: string) {
+  const order = {
+    id: ORDER,
+    reference: 'ABCD2345',
+    status,
+    email: 'a@b.co',
+    total_display: 'Rs. 50.00',
+    payment_attempts_left: 2,
+    occurrence: {
+      id: 'o1',
+      event: 'Concert',
+      starts_at: '2030-02-01T18:00:00Z',
+      room: 'Hall',
+      location: 'Main',
+    },
+    items: [],
+    tickets: status === 'paid' ? [{ id: 't1', seat_key: 'A1', status: 'valid', token: 'x' }] : [],
+  }
+  return {
+    [`GET /orders/${ORDER}?token=tok`]: () => ({ json: order }),
+    [`GET /orders/${ORDER}`]: () => ({ json: order }),
+  }
+}
+
+describe('order confirmation', () => {
+  it('shows tickets with their QR code and lets the buyer resend', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}?token=tok`)
+    const calls = mockApi({
+      ...display,
+      ...orderRoutes('paid'),
+      [`POST /orders/${ORDER}/resend?token=tok`]: () => ({ json: { status: 'sent' } }),
+    })
+    render(<App />)
+    expect(await screen.findByText('ABCD2345')).toBeInTheDocument()
+    expect(screen.getByAltText('QR code for seat A1')).toHaveAttribute(
+      'src',
+      `/api/v1/orders/${ORDER}/tickets/t1/qr.svg?token=tok`,
+    )
+    expect(screen.getByRole('link', { name: /Download tickets/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Send again' }))
+    expect(await screen.findByText('Sent again to a@b.co.')).toBeInTheDocument()
+    expect(calls.length).toBeGreaterThan(0)
+  })
+
+  it.each([
+    ['expired', /expired/],
+    ['refunded', /payment has been returned/],
+  ])('explains a %s order', async (status, text) => {
+    window.history.pushState({}, '', `/orders/${ORDER}`)
+    mockApi({ ...display, ...orderRoutes(status) })
+    render(<App />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
+  })
+
+  it('says an unknown order could not be found', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}`)
+    mockApi({
+      ...display,
+      [`GET /orders/${ORDER}`]: () => ({ status: 404, json: { detail: 'no' } }),
+    })
+    render(<App />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not find')
+  })
+
+  it('shows a general message when the order cannot be loaded', async () => {
+    window.history.pushState({}, '', `/orders/${ORDER}`)
+    mockApi({
+      ...display,
+      [`GET /orders/${ORDER}`]: () => ({ status: 500, json: { detail: 'x' } }),
+    })
+    render(<App />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load')
+  })
+})
+
+describe('find my tickets and the test payment page', () => {
+  it('asks for an email and always shows the same reply', async () => {
+    window.history.pushState({}, '', '/my-tickets')
+    mockApi({
+      'GET /my-tickets': () => ({ status: 403, json: { detail: 'expired' } }),
+      'POST /my-tickets/email-link': () => ({ json: { status: 'ok' } }),
+    })
+    render(<App />)
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'a@b.co' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a link' }))
+    expect(await screen.findByText(/If there are tickets for that email/)).toBeInTheDocument()
+  })
+
+  it('lists orders once a link was opened', async () => {
+    window.history.pushState({}, '', '/my-tickets?token=abc')
+    mockApi({
+      'GET /my-tickets?token=abc': () => ({
+        json: {
+          orders: [
+            {
+              id: ORDER,
+              reference: 'ABCD2345',
+              occurrence: { event: 'Concert' },
+            },
+          ],
+        },
+      }),
+    })
+    render(<App />)
+    expect(await screen.findByRole('link', { name: /Concert · ABCD2345/ })).toHaveAttribute(
+      'href',
+      `/orders/${ORDER}`,
+    )
+  })
+
+  it('sends the test payment result and moves to the order', async () => {
+    window.history.pushState({}, '', '/pay/fake/fake_abc')
+    const assign = vi.fn()
+    vi.stubGlobal('location', {
+      ...window.location,
+      assign,
+      pathname: '/pay/fake/fake_abc',
+      search: '',
+    })
+    mockApi({ 'POST /payments/fake/fake_abc/pay': () => ({ json: { order: ORDER } }) })
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Pay' }))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(`/orders/${ORDER}`))
+  })
+
+  it('explains that the test page is for development only', async () => {
+    window.history.pushState({}, '', '/pay/fake/fake_abc')
+    mockApi({ 'POST /payments/fake/fake_abc/pay': () => ({ status: 404 }) })
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Fail' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('development')
+  })
+})

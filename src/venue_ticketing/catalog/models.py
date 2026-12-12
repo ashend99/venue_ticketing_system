@@ -175,10 +175,24 @@ class OccurrenceSeat(BaseModel):
     tier = models.ForeignKey(PriceTier, on_delete=models.PROTECT, related_name="+")
     price_minor = models.PositiveIntegerField()
     status = models.CharField(max_length=10, choices=STATUSES, default=AVAILABLE, db_index=True)
+    # Plain IDs rather than foreign keys: holds and orders live in the booking app, which
+    # depends on this one. The services keep them consistent; the constraints below check it.
+    hold_id = models.UUIDField(null=True, blank=True, db_index=True)
+    held_until = models.DateTimeField(null=True, blank=True)
+    order_item_id = models.UUIDField(null=True, blank=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
                 fields=["occurrence", "seat"], name="one_row_per_seat_occurrence"
-            )
+            ),
+            models.CheckConstraint(
+                condition=~Q(status="held")
+                | (Q(hold_id__isnull=False) & Q(held_until__isnull=False)),
+                name="held_needs_hold_and_expiry",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status="sold") | Q(order_item_id__isnull=False),
+                name="sold_needs_order_item",
+            ),
         ]

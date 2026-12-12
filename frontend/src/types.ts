@@ -145,3 +145,56 @@ export interface DisplaySettings {
   tenant_name: string
   time_zone: string
 }
+
+export interface LayoutSeat {
+  seat_key: string
+  section: string
+  row: string
+  number: string
+}
+
+export interface PublicLayout {
+  id: string
+  name: string
+  sections: { key: string; name: string }[]
+  seats: LayoutSeat[]
+}
+
+export interface AvailabilityInfo {
+  sale_status: string
+  availability?: string
+  tag?: string
+}
+
+export interface HoldInfo {
+  id: string
+  occurrence_id: string
+  expires_at: string
+  seconds_left: number
+  items: { seat_key: string; price_minor: number; price_display: string }[]
+  total_minor: number
+  total_display: string
+}
+
+export interface TicketInfo {
+  id: string
+  seat_key: string
+  status: string
+  token: string
+}
+
+export interface OrderInfo {
+  id: string
+  reference: string
+  status: 'pending' | 'paid' | 'expired' | 'refunded'
+  email: string
+  total_minor: number
+  total_display: string
+  occurrence: { id: string; event: string; starts_at: string; room: string; location: string }
+  items: { seat_key: string; tier: string; price_display: string }[]
+  tickets: TicketInfo[]
+  payment_attempts_left: number
+  order_token?: string
+  payment?: 'ready' | 'not_required' | 'not_started' | 'payment_unavailable'
+  checkout_url?: string
+}

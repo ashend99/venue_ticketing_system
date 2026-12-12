@@ -34,6 +34,9 @@ INSTALLED_APPS = [
     "venue_ticketing.approvals",
     "venue_ticketing.venues",
     "venue_ticketing.catalog",
+    "venue_ticketing.booking",
+    "venue_ticketing.payments",
+    "venue_ticketing.tickets",
     "venue_ticketing.events",
     "venue_ticketing.observability",
     "venue_ticketing.health",
@@ -108,7 +111,14 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     # Secure by default: an endpoint must say explicitly that it is public.
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
-    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "second_step": "10/min", "invitation": "10/min"},
+    "DEFAULT_THROTTLE_RATES": {
+        "login": "10/min",
+        "second_step": "10/min",
+        "invitation": "10/min",
+        "hold": "30/min",
+        "email_link": "5/min",
+        "browse": "300/min",
+    },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
 }
@@ -164,3 +174,30 @@ METRICS_TOKEN = env("METRICS_TOKEN", default="")
 CELERY_BEAT_SCHEDULE = {
     "publish-outbox-events": {"task": "events.publish_pending", "schedule": 5.0},
 }
+
+# ---- Booking path ----
+# Where buyers open the website; used in payment return addresses and emails.
+PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", default="http://localhost:5173")
+# The payment provider. "fake" runs the whole flow with no outside service.
+PAYMENT_PROVIDER = env("PAYMENT_PROVIDER", default="fake")
+FAKE_PROVIDER_SECRET = env("FAKE_PROVIDER_SECRET", default="dev-only-fake-provider-secret")
+MAX_PAYMENT_ATTEMPTS = 3
+# Keys that sign ticket QR codes: {key id: secret}. The first is used for new tickets; older
+# ones stay valid for checking. Real deployments set TICKET_SIGNING_KEY in the environment.
+TICKET_SIGNING_KEYS = {"k1": env("TICKET_SIGNING_KEY", default="dev-only-ticket-signing-key")}
+GUEST_COOKIE_NAME = "vt_guest"
+GUEST_COOKIE_DAYS = 30
+LIST_COOKIE_NAME = "vt_list"
+LIST_SESSION_MINUTES = 120
+TICKET_LIST_LINK_MINUTES = 30
+ORDER_LINK_DAYS_AFTER_EVENT = 30
+
+CELERY_BEAT_SCHEDULE.update(
+    {
+        "expire-orders-and-holds": {"task": "booking.expire", "schedule": 60.0},
+        "resend-missing-confirmations": {
+            "task": "booking.send_missing_confirmations",
+            "schedule": 300.0,
+        },
+    }
+)

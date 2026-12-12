@@ -515,18 +515,22 @@ _STATUS_CHARS = {
 }
 
 
-def availability_string(occurrence: Occurrence) -> str:
+def availability_string(occurrence: Occurrence, now: datetime | None = None) -> str:
     """One character per seat in the layout's seat order: A, H, S, B, R, or O (out of service).
 
-    Character n always means the same seat, because the order is the layout's own.
+    Character n always means the same seat, because the order is the layout's own. A hold
+    whose time has run out counts as free at once, whether or not the tidy-up job has run.
     """
+    now = now or db_now()
     rows = (
         occurrence.seats.select_related("seat")
         .order_by("seat__sort_order", "seat__seat_key")
-        .values_list("status", "seat__service_status")
+        .values_list("status", "seat__service_status", "held_until")
     )
     chars = []
-    for status, service in rows:
+    for status, service, held_until in rows:
+        if status == OccurrenceSeat.HELD and held_until is not None and held_until <= now:
+            status = OccurrenceSeat.AVAILABLE
         if status in (OccurrenceSeat.SOLD, OccurrenceSeat.HELD):
             chars.append(_STATUS_CHARS[status])  # a sold or held seat stays visible as such
         elif service == Seat.OUT_OF_SERVICE:

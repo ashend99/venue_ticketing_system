@@ -19,5 +19,7 @@ urlpatterns = [
     path("api/v1/admin/", include("venue_ticketing.tenant_setup.urls")),
     path("api/v1/", include(public_venue_urls)),
     path("api/v1/", include(public_catalog_urls)),
+    path("api/v1/", include("venue_ticketing.booking.urls")),
+    path("api/v1/", include("venue_ticketing.payments.urls")),
     path("api/v1/", include("venue_ticketing.core.urls")),
 ]

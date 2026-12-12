@@ -19,8 +19,10 @@ dependencies = [
     "gunicorn>=23.0,<24.0", # production web server
     "prometheus-client>=0.21,<1.0", # metrics exposed for the central observability stack
     "python-json-logger>=3.2,<4.0", # structured JSON logs
-    "pyotp>=2.9,<3.0",                     # one-time codes for the second sign-in step
-    "cryptography>=44.0,<52.0",            # encrypts stored second-step secrets
+    "pyotp>=2.9,<3.0", # one-time codes for the second sign-in step
+    "cryptography>=44.0,<52.0", # encrypts stored second-step secrets
+    "segno>=1.6.6",
+    "fpdf2>=2.9.0",
 ]
 
 [project.optional-dependencies]

@@ -64,6 +64,12 @@ class TenantSettings(BaseModel):
         max_length=64, default="Asia/Colombo", validators=[validate_time_zone]
     )
 
+    # Booking rules, adjustable per tenant.
+    hold_minutes = models.PositiveIntegerField(default=10)
+    max_seats_per_hold = models.PositiveIntegerField(default=8)
+    payment_window_minutes = models.PositiveIntegerField(default=15)
+    find_my_tickets_enabled = models.BooleanField(default=True)
+    terms_version = models.CharField(max_length=20, default="1")
     support_email = models.EmailField(blank=True)
     terms_text = models.TextField(blank=True)
     # Until go-live the site shows "coming soon" and payments stay in test mode.

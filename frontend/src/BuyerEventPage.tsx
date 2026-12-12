@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { api, ApiError } from './api'
 import { formatDateTime, SALE_STATUS_LABEL } from './format'
+import SeatPicker from './SeatPicker'
 import type { EventInfo } from './types'
 import { useDisplaySettings } from './useDisplaySettings'
 
@@ -68,6 +69,10 @@ export default function BuyerEventPage({ eventId }: { eventId: string }) {
             chosen.location &&
             ` · ${chosen.room}, ${chosen.location}`}
         </p>
+      )}
+
+      {chosen?.sale_status === 'on_sale' && (
+        <SeatPicker key={chosen.id} occurrenceId={chosen.id} layoutId={chosen.layout_id} />
       )}
 
       <h2>Prices</h2>

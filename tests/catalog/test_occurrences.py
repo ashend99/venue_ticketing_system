@@ -1,5 +1,6 @@
 """Unit tests for events, prices, occurrences and publishing."""
 
+import uuid
 from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
@@ -334,7 +335,9 @@ def test_unpublishing_deletes_the_seat_records_while_nothing_is_taken() -> None:
 
 def test_a_taken_seat_blocks_going_back_to_draft() -> None:
     occurrence = publish(make_event(make_layout()))
-    occurrence.seats.filter(seat__seat_key="A1").update(status=OccurrenceSeat.SOLD)
+    occurrence.seats.filter(seat__seat_key="A1").update(
+        status=OccurrenceSeat.SOLD, order_item_id=uuid.uuid4()
+    )
     with pytest.raises(CatalogError, match="held, sold"):
         services.unpublish_occurrence(occurrence)
     assert occurrence.seats.count() == 6
@@ -383,7 +386,9 @@ def test_reschedule_rules() -> None:
         services.reschedule_occurrence(second, START + HOUR, START + 3 * HOUR)
     with pytest.raises(CatalogError, match="end after"):
         services.reschedule_occurrence(first, START, START)
-    first.seats.filter(seat__seat_key="A1").update(status=OccurrenceSeat.SOLD)
+    first.seats.filter(seat__seat_key="A1").update(
+        status=OccurrenceSeat.SOLD, order_item_id=uuid.uuid4()
+    )
     with pytest.raises(CatalogError, match="postponing"):
         services.reschedule_occurrence(first, START + DAY, START + DAY + 2 * HOUR)
 
@@ -458,14 +463,23 @@ def test_the_availability_string_follows_seat_order() -> None:
         "B2": OccurrenceSeat.RESERVED,
     }
     for key, status in states.items():
-        occurrence.seats.filter(seat__seat_key=key).update(status=status)
+        occurrence.seats.filter(seat__seat_key=key).update(
+            status=status,
+            order_item_id=uuid.uuid4() if status == OccurrenceSeat.SOLD else None,
+            hold_id=uuid.uuid4() if status == OccurrenceSeat.HELD else None,
+            held_until=datetime.now(UTC) + timedelta(hours=1)
+            if status == OccurrenceSeat.HELD
+            else None,
+        )
     assert services.availability_string(occurrence) == "SHABRA"
 
 
 def test_a_sold_seat_stays_sold_even_if_later_marked_out_of_service() -> None:
     layout = make_layout()
     occurrence = publish(make_event(layout))
-    occurrence.seats.filter(seat__seat_key="A1").update(status=OccurrenceSeat.SOLD)
+    occurrence.seats.filter(seat__seat_key="A1").update(
+        status=OccurrenceSeat.SOLD, order_item_id=uuid.uuid4()
+    )
     set_service_status(layout, ["A1", "A2"], False, "Broken", make_user("manager"))
     assert services.availability_string(occurrence).startswith("SO")
 

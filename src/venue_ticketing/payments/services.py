@@ -1,0 +1,111 @@
+"""Starting payments and handling the provider's notifications."""
+
+import logging
+from datetime import datetime
+from uuid import UUID
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+
+from venue_ticketing.booking import services as booking
+from venue_ticketing.booking.models import Order
+from venue_ticketing.catalog.services import db_now
+
+from .models import Payment, PaymentEvent
+from .providers import FAILED, SUCCEEDED, ProviderError, ProviderEvent, get_provider
+
+logger = logging.getLogger(__name__)
+
+
+class PaymentUnavailableError(Exception):
+    """The provider could not start a payment. The order is safe; retrying is fine."""
+
+
+def start_checkout(order_id: UUID, return_url: str, now: datetime | None = None) -> str:
+    """Create a hosted payment session for an unpaid order and return its address.
+
+    The order was committed first, so a provider failure never loses it. Only a successful
+    call makes a Payment and uses up an attempt.
+    """
+    now = now or db_now()
+    order = Order.objects.get(pk=order_id)
+    if order.status != Order.PENDING or order.expires_at <= now:
+        raise booking.BookingError(
+            "order_not_payable", "This order can no longer be paid.", status=409
+        )
+    if order.payment_attempts >= settings.MAX_PAYMENT_ATTEMPTS:
+        raise booking.BookingError(
+            "order_not_payable", "Too many payment attempts. Please start again.", status=409
+        )
+    provider = get_provider()
+    try:
+        session = provider.create_checkout(
+            order.reference, order.total_minor, order.currency_code, return_url, order.expires_at
+        )
+    except ProviderError as error:
+        logger.warning("payment provider unavailable", extra={"provider": provider.name})
+        raise PaymentUnavailableError(str(error)) from error
+    with transaction.atomic():
+        locked = Order.objects.select_for_update().get(pk=order_id)
+        locked.payment_attempts += 1
+        locked.save(update_fields=["payment_attempts", "updated_at"])
+        Payment.objects.create(
+            order=locked,
+            provider=provider.name,
+            session_id=session.session_id,
+            amount_minor=locked.total_minor,
+            currency_code=locked.currency_code,
+        )
+    return session.url
+
+
+def finalise_free_order(order_id: UUID, now: datetime | None = None) -> str:
+    """A zero-price order skips the provider and is finalised directly."""
+    return booking.finalise_paid_order(order_id, now)
+
+
+def _refund_late_payment(payment: Payment) -> None:
+    """The buyer paid but the seats were gone: send the money back."""
+    provider = get_provider()
+    try:
+        payment.refund_reference = provider.refund(payment.session_id, payment.amount_minor)
+        payment.status = Payment.REFUNDED
+    except ProviderError:
+        # The order is already marked refunded; a person can retry the refund from the order.
+        logger.error("automatic refund failed", extra={"payment_id": str(payment.pk)})
+        payment.status = Payment.SUCCEEDED
+    payment.save(update_fields=["refund_reference", "status", "updated_at"])
+
+
+def handle_event(event: ProviderEvent, provider_name: str, now: datetime | None = None) -> str:
+    """Process a verified notification. Returns what happened, for the log and tests.
+
+    A repeat of an event already seen does nothing. A wrong amount or currency sells nothing.
+    """
+    try:
+        with transaction.atomic():
+            PaymentEvent.objects.create(
+                provider=provider_name, event_id=event.event_id, kind=event.kind
+            )
+    except IntegrityError:
+        return "duplicate"
+
+    payment = Payment.objects.select_related("order").filter(session_id=event.session_id).first()
+    if payment is None:
+        return "unknown_session"
+    if event.kind == FAILED:
+        Payment.objects.filter(pk=payment.pk, status=Payment.CREATED).update(status=Payment.FAILED)
+        return "failed"
+    if event.kind != SUCCEEDED:
+        return "ignored"
+    if event.amount_minor != payment.amount_minor or event.currency_code != payment.currency_code:
+        # Never sell on a mismatch. The team is alerted through the error log.
+        logger.error("payment amount mismatch", extra={"payment_id": str(payment.pk)})
+        return "amount_mismatch"
+
+    Payment.objects.filter(pk=payment.pk, status=Payment.CREATED).update(status=Payment.SUCCEEDED)
+    result = booking.finalise_paid_order(payment.order_id, now)
+    if result == booking.SEATS_GONE:
+        payment.refresh_from_db()
+        _refund_late_payment(payment)
+    return result
