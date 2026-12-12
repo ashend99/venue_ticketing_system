@@ -246,7 +246,7 @@ def test_ticket_files_need_a_paid_order_and_access() -> None:
     pdf = client.get(f"/api/v1/orders/{order_id}/tickets.pdf")
     assert pdf.status_code == 200
     assert pdf["Content-Type"] == "application/pdf"
-    ticket = order.items.get().ticket
+    ticket = order.items.get().tickets.get()
     qr = client.get(f"/api/v1/orders/{order_id}/tickets/{ticket.pk}/qr.svg")
     assert qr.status_code == 200
     assert b"<svg" in qr.content

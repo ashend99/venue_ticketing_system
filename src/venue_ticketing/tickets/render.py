@@ -36,7 +36,7 @@ def order_pdf(order: Order) -> bytes:
     settings = TenantSettings.load()
     occurrence = order.occurrence
     starts = to_tenant_time(occurrence.starts_at, settings.time_zone)
-    pdf = FPDF(format="A5")
+    pdf = FPDF(format=(148, 210))
     pdf.set_auto_page_break(False)
     tickets = Ticket.objects.filter(order_item__order=order).select_related("order_item")
     for ticket in tickets.order_by("seat_key"):

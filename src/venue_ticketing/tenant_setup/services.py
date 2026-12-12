@@ -26,6 +26,8 @@ EDITABLE_FIELDS = (
     "symbol_space",
     "thousands_separator",
     "decimal_separator",
+    "price_difference_mode",
+    "seat_change_hold_minutes",
 )
 
 

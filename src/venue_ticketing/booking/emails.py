@@ -1,7 +1,7 @@
 """The confirmation email."""
 
 from django.conf import settings
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, send_mail
 from django.db import transaction
 from django.utils import timezone
 
@@ -61,3 +61,29 @@ def send_missing_confirmations() -> int:
             send_confirmation(order)
         sent += 1
     return sent
+
+
+def order_link(order: Order, token: str) -> str:
+    """The address that opens one order without signing in."""
+    return f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}?token={token}"
+
+
+def notify_email_corrected(order: Order, old_email: str, token: str) -> None:
+    """Send the new codes and link to the corrected address, and tell the old address."""
+    send_confirmation(order, order_link(order, token))
+    tenant = TenantSettings.load()
+    send_mail(
+        subject=f"Order {order.reference} was moved to a different email",
+        message=(
+            f"The tickets for order {order.reference} were moved to another email address "
+            f"by {tenant.tenant_name}. The old tickets no longer work. "
+            f"If this was not expected, contact {tenant.support_email or tenant.tenant_name}."
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[old_email],
+    )
+
+
+def notify_seat_changed(order: Order) -> None:
+    """Send the updated tickets after a seat change. The old ticket no longer works."""
+    send_confirmation(order)

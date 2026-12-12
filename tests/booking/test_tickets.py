@@ -74,6 +74,12 @@ def test_old_keys_still_verify_after_rotation(settings: Any) -> None:
     assert signing.verify_token(token) is None
 
 
+def test_a_forged_code_opens_no_ticket() -> None:
+    from venue_ticketing.tickets.services import valid_ticket_for
+
+    assert valid_ticket_for("garbage") is None
+
+
 def test_qr_and_pdf_render() -> None:
     order, _ = pending_order()
     services.finalise_paid_order(order.pk)

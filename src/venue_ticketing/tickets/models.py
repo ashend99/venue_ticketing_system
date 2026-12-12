@@ -18,7 +18,8 @@ class Ticket(BaseModel):
     VOID = "void"
     STATUSES = [(VALID, "Valid"), (USED, "Used"), (VOID, "Void")]
 
-    order_item = models.OneToOneField(OrderItem, on_delete=models.PROTECT, related_name="ticket")
+    # An item can have several tickets over time: a correction voids one and issues another.
+    order_item = models.ForeignKey(OrderItem, on_delete=models.PROTECT, related_name="tickets")
     occurrence = models.ForeignKey(Occurrence, on_delete=models.PROTECT, related_name="tickets")
     seat_key = models.CharField(max_length=64)
     status = models.CharField(max_length=6, choices=STATUSES, default=VALID, db_index=True)

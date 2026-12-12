@@ -2,7 +2,7 @@
 
 from django.db import models
 
-from venue_ticketing.booking.models import Order
+from venue_ticketing.booking.models import Order, SeatChange
 from venue_ticketing.core.models import BaseModel
 
 
@@ -21,6 +21,10 @@ class Payment(BaseModel):
     ]
 
     order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="payments")
+    # Set when this payment collects the price difference of a seat change.
+    seat_change = models.ForeignKey(
+        SeatChange, null=True, blank=True, on_delete=models.PROTECT, related_name="payments"
+    )
     provider = models.CharField(max_length=30)
     session_id = models.CharField(max_length=120, unique=True)
     amount_minor = models.PositiveIntegerField()

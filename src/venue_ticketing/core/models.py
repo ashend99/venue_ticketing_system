@@ -69,6 +69,17 @@ class TenantSettings(BaseModel):
     max_seats_per_hold = models.PositiveIntegerField(default=8)
     payment_window_minutes = models.PositiveIntegerField(default=15)
     find_my_tickets_enabled = models.BooleanField(default=True)
+    # How a higher price is collected when staff change a buyer's seat.
+    PRICE_DIFFERENCE_CHOICES = [
+        ("desk", "At the desk"),
+        ("link", "Payment link"),
+        ("both", "Both: staff choose each time"),
+    ]
+    price_difference_mode = models.CharField(
+        max_length=5, choices=PRICE_DIFFERENCE_CHOICES, default="desk"
+    )
+    # How long a payment link keeps the new seat for the buyer.
+    seat_change_hold_minutes = models.PositiveIntegerField(default=30)
     terms_version = models.CharField(max_length=20, default="1")
     support_email = models.EmailField(blank=True)
     terms_text = models.TextField(blank=True)

@@ -198,3 +198,35 @@ export interface OrderInfo {
   payment?: 'ready' | 'not_required' | 'not_started' | 'payment_unavailable'
   checkout_url?: string
 }
+
+export interface OrderRow {
+  id: string
+  reference: string
+  email: string
+  status: string
+  total_display: string
+  event: string
+  starts_at: string
+}
+
+export interface SeatChangeInfo {
+  id: string
+  old_seat_key: string
+  new_seat_key: string
+  status: string
+  settlement: string
+  difference_display: string
+  reference: string
+}
+
+export interface StaffOrder {
+  id: string
+  reference: string
+  status: string
+  email: string
+  total_display: string
+  occurrence: { id: string; event: string; starts_at: string; room: string; location: string }
+  items: { seat_key: string; tier: string; price_display: string }[]
+  tickets: { id: string; seat_key: string; status: string }[]
+  seat_changes: SeatChangeInfo[]
+}

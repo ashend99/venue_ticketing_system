@@ -7,12 +7,12 @@ from venue_ticketing.booking.models import OrderItem
 from venue_ticketing.catalog.models import Occurrence
 
 from .models import Ticket
-from .signing import sign_ticket
+from .signing import sign_ticket, verify_token
 
 
 def issue_ticket(item: OrderItem, occurrence: Occurrence, now: datetime) -> Ticket:
-    """Create the ticket for a paid seat, with its signed token. One ticket per order item."""
-    existing = Ticket.objects.filter(order_item=item).first()
+    """Create the ticket for a paid seat, with its signed token. One valid ticket per item."""
+    existing = Ticket.objects.filter(order_item=item, status=Ticket.VALID).first()
     if existing is not None:
         return existing
     ticket_id = uuid.uuid4()
@@ -26,3 +26,16 @@ def issue_ticket(item: OrderItem, occurrence: Occurrence, now: datetime) -> Tick
         key_id=key_id,
         token=token,
     )
+
+
+def void_tickets(item: OrderItem) -> int:
+    """Void every valid ticket of an item. Their codes are refused from then on."""
+    return Ticket.objects.filter(order_item=item, status=Ticket.VALID).update(status=Ticket.VOID)
+
+
+def valid_ticket_for(token: str) -> Ticket | None:
+    """The ticket a code opens, if the signature is genuine and the ticket is still valid."""
+    verified = verify_token(token)
+    if verified is None:
+        return None
+    return Ticket.objects.filter(pk=verified.ticket_id, token=token, status=Ticket.VALID).first()

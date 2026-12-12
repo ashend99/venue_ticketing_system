@@ -133,3 +133,50 @@ class TicketListLink(BaseModel):
     token_hash = models.CharField(max_length=64, unique=True)
     expires_at = models.DateTimeField()
     used_at = models.DateTimeField(null=True, blank=True)
+
+
+class SeatChange(BaseModel):
+    """A staff-made change of one seat of a paid order to another seat.
+
+    The buyer keeps the old seat and ticket until the swap completes. A change waiting for a
+    payment link holds the new seat for a limited time; if that runs out, the buyer simply keeps
+    the old seat.
+    """
+
+    WAITING = "waiting_for_payment"
+    DONE = "done"
+    EXPIRED = "expired"
+    STATUSES = [(WAITING, "Waiting for payment"), (DONE, "Done"), (EXPIRED, "Expired")]
+
+    # How the price difference was settled.
+    NONE = "none"  # same price
+    DESK = "desk"  # collected at the desk; reference saved
+    LINK = "link"  # paid online through a payment link
+    WAIVED = "waived"  # staff waived a higher price
+    REFUND_DUE = "refund_due"  # cheaper seat: refunding is a separate, permitted action
+    SETTLEMENTS = [
+        (NONE, "Nothing to settle"),
+        (DESK, "Collected at the desk"),
+        (LINK, "Payment link"),
+        (WAIVED, "Waived"),
+        (REFUND_DUE, "Refund due"),
+    ]
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="seat_changes")
+    order_item = models.ForeignKey(OrderItem, on_delete=models.PROTECT, related_name="+")
+    old_seat_key = models.CharField(max_length=64)
+    new_occurrence_seat = models.ForeignKey(
+        OccurrenceSeat, on_delete=models.PROTECT, related_name="+"
+    )
+    new_seat_key = models.CharField(max_length=64)
+    new_tier_name = models.CharField(max_length=100)
+    new_price_minor = models.PositiveIntegerField()
+    difference_minor = models.IntegerField()  # new price minus old price
+    status = models.CharField(max_length=24, choices=STATUSES, default=WAITING, db_index=True)
+    settlement = models.CharField(max_length=12, choices=SETTLEMENTS, default=NONE)
+    reference = models.CharField(max_length=120, blank=True)  # desk cash or card machine reference
+    hold_expires_at = models.DateTimeField()
+    done_at = models.DateTimeField(null=True, blank=True)
+    staff = models.ForeignKey(
+        "accounts.User", null=True, on_delete=models.SET_NULL, related_name="+"
+    )

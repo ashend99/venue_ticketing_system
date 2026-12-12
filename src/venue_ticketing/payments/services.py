@@ -7,8 +7,8 @@ from uuid import UUID
 from django.conf import settings
 from django.db import IntegrityError, transaction
 
-from venue_ticketing.booking import services as booking
-from venue_ticketing.booking.models import Order
+from venue_ticketing.booking import corrections, emails, services as booking
+from venue_ticketing.booking.models import Order, SeatChange
 from venue_ticketing.catalog.services import db_now
 
 from .models import Payment, PaymentEvent
@@ -104,8 +104,49 @@ def handle_event(event: ProviderEvent, provider_name: str, now: datetime | None 
         return "amount_mismatch"
 
     Payment.objects.filter(pk=payment.pk, status=Payment.CREATED).update(status=Payment.SUCCEEDED)
+    if payment.seat_change_id is not None:
+        return _handle_change_payment(payment, now)
     result = booking.finalise_paid_order(payment.order_id, now)
     if result == booking.SEATS_GONE:
         payment.refresh_from_db()
         _refund_late_payment(payment)
+    return result
+
+
+def start_change_checkout(change_id: UUID, return_url: str) -> str:
+    """Create a payment link for the price difference of a seat change."""
+    change = SeatChange.objects.select_related("order").get(pk=change_id)
+    if change.status != SeatChange.WAITING or change.difference_minor <= 0:
+        raise booking.BookingError(
+            "order_not_payable", "This change is not waiting for payment.", status=409
+        )
+    provider = get_provider()
+    try:
+        session = provider.create_checkout(
+            change.order.reference,
+            change.difference_minor,
+            change.order.currency_code,
+            return_url,
+            change.hold_expires_at,
+        )
+    except ProviderError as error:
+        raise PaymentUnavailableError(str(error)) from error
+    Payment.objects.create(
+        order=change.order,
+        seat_change=change,
+        provider=provider.name,
+        session_id=session.session_id,
+        amount_minor=change.difference_minor,
+        currency_code=change.order.currency_code,
+    )
+    return session.url
+
+
+def _handle_change_payment(payment: Payment, now: datetime | None) -> str:
+    """A paid seat-change link: finish the swap, or refund the extra payment."""
+    result = corrections.complete_paid_change(payment.seat_change_id, now)  # type: ignore[arg-type]
+    if result == corrections.SEAT_GONE:
+        _refund_late_payment(payment)
+    elif result == corrections.COMPLETED:  # pragma: no branch
+        emails.notify_seat_changed(Order.objects.get(pk=payment.order_id))
     return result

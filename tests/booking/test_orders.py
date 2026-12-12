@@ -186,5 +186,5 @@ def test_a_resend_can_carry_the_order_link() -> None:
 
 
 def test_background_tasks_run() -> None:
-    assert tasks.expire() == {"orders": 0, "holds": 0}
+    assert tasks.expire() == {"orders": 0, "holds": 0, "seat_changes": 0}
     assert tasks.send_missing_confirmations() == 0

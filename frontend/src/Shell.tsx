@@ -5,6 +5,7 @@ import { useAuth } from './AuthContext'
 import ApprovalsScreen from './screens/ApprovalsScreen'
 import EventsScreen from './screens/EventsScreen'
 import LayoutsScreen from './screens/LayoutsScreen'
+import OrdersScreen from './screens/OrdersScreen'
 import SetupScreen from './screens/SetupScreen'
 import StaffScreen from './screens/StaffScreen'
 
@@ -20,6 +21,7 @@ const MENU: MenuItem[] = [
   { key: 'setup', label: 'Setup', needs: ['settings.manage'], screen: SetupScreen },
   { key: 'events', label: 'Events', needs: ['event.manage'], screen: EventsScreen },
   { key: 'layouts', label: 'Layouts', needs: ['layout.manage'], screen: LayoutsScreen },
+  { key: 'orders', label: 'Orders', needs: ['order.view'], screen: OrdersScreen },
   { key: 'approvals', label: 'Approvals', screen: ApprovalsScreen },
   {
     key: 'staff',

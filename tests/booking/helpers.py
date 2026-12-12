@@ -51,3 +51,13 @@ def pending_order(
 def api() -> APIClient:
     """A fresh client with no cookies."""
     return APIClient()
+
+
+def paid_order(
+    keys: list[str] | None = None, who: int = 1, occurrence: Occurrence | None = None
+) -> tuple[Order, str]:
+    """A paid order with tickets, and its order link token."""
+    order, token = pending_order(keys, who, occurrence)
+    services.finalise_paid_order(order.pk)
+    order.refresh_from_db()
+    return order, token
