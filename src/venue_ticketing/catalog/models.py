@@ -1,0 +1,184 @@
+"""Events, price tiers and occurrences (one showing at a date and time)."""
+
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateTimeRangeField, RangeBoundary, RangeOperators
+from django.db import models
+from django.db.models import Func, Q
+
+from venue_ticketing.core.models import BaseModel
+from venue_ticketing.venues.models import Layout, Room, Seat, Section
+
+
+class TsTzRange(Func):
+    """PostgreSQL's ``tstzrange(a, b)`` so a constraint can compare time spans."""
+
+    function = "TSTZRANGE"
+    output_field = DateTimeRangeField()
+
+
+class Event(BaseModel):
+    """What is being shown. Each date and time is an occurrence."""
+
+    SINGLE = "single"
+    MULTIPLE = "multiple"
+    MODES = [(SINGLE, "Single date"), (MULTIPLE, "Multiple dates and times")]
+
+    name = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    image_url = models.URLField(blank=True)
+    schedule_mode = models.CharField(max_length=10, choices=MODES, default=SINGLE)
+    default_room = models.ForeignKey(
+        Room, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    default_layout = models.ForeignKey(
+        Layout, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # Default sales rule: public sales open this many days before the start (blank = at once).
+    sales_open_days_before = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class PriceTier(BaseModel):
+    """A named price. With no event it is a template that new events start from."""
+
+    event = models.ForeignKey(
+        Event, null=True, blank=True, on_delete=models.CASCADE, related_name="tiers"
+    )
+    name = models.CharField(max_length=100)
+    # Whole minor units (for example cents). Shown with the tenant's currency.
+    amount_minor = models.PositiveIntegerField()
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["event", "name"], name="tier_name_unique_in_event"),
+            models.UniqueConstraint(
+                fields=["name"], condition=Q(event__isnull=True), name="template_tier_name_unique"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class SectionTier(BaseModel):
+    """Which price tier a section of a layout uses for an event."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="section_tiers")
+    section = models.ForeignKey(Section, on_delete=models.CASCADE, related_name="+")
+    tier = models.ForeignKey(PriceTier, on_delete=models.CASCADE, related_name="section_tiers")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["event", "section"], name="one_tier_per_section_event")
+        ]
+
+
+class Occurrence(BaseModel):
+    """One showing of an event at a date and time, with its own seats.
+
+    Its ID never changes, so a changed time keeps orders and tickets attached.
+    """
+
+    DRAFT = "draft"
+    PUBLISHED = "published"
+    PAUSED = "paused"
+    CANCELLED = "cancelled"
+    STATUSES = [
+        (DRAFT, "Draft"),
+        (PUBLISHED, "Published"),
+        (PAUSED, "Paused"),
+        (CANCELLED, "Cancelled"),
+    ]
+
+    event = models.ForeignKey(Event, on_delete=models.PROTECT, related_name="occurrences")
+    room = models.ForeignKey(Room, on_delete=models.PROTECT, related_name="occurrences")
+    layout = models.ForeignKey(Layout, on_delete=models.PROTECT, related_name="occurrences")
+    # The layout's package version when published. Never changes afterwards.
+    package_version = models.PositiveIntegerField(null=True, blank=True)
+    status = models.CharField(max_length=10, choices=STATUSES, default=DRAFT, db_index=True)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    # End plus the room's gap, set at publish. Used only by the overlap rule.
+    busy_until = models.DateTimeField(null=True, blank=True)
+    public_sales_open_at = models.DateTimeField()
+    staff_sales_open_at = models.DateTimeField(null=True, blank=True)
+    sales_close_at = models.DateTimeField()
+    published_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["starts_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(ends_at__gt=models.F("starts_at")), name="ends_after_start"
+            ),
+            # A room cannot be used twice at once, whichever event or layout is used.
+            ExclusionConstraint(
+                name="room_not_used_twice",
+                expressions=[
+                    (
+                        TsTzRange("starts_at", "busy_until", RangeBoundary()),
+                        RangeOperators.OVERLAPS,
+                    ),
+                    ("room", RangeOperators.EQUAL),
+                ],
+                condition=Q(status__in=["published", "paused"]),
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.event.name} at {self.starts_at:%Y-%m-%d %H:%M}"
+
+
+class OccurrencePrice(BaseModel):
+    """A price for one tier on one occurrence, such as a cheaper morning showing."""
+
+    occurrence = models.ForeignKey(
+        Occurrence, on_delete=models.CASCADE, related_name="price_overrides"
+    )
+    tier = models.ForeignKey(PriceTier, on_delete=models.CASCADE, related_name="+")
+    amount_minor = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["occurrence", "tier"], name="one_override_per_tier")
+        ]
+
+
+class OccurrenceSeat(BaseModel):
+    """A seat's state for one occurrence. Created at publish, never before.
+
+    Selling A5 for 10:00 never touches A5 for 13:30: each has its own row.
+    """
+
+    AVAILABLE = "available"
+    HELD = "held"
+    SOLD = "sold"
+    BLOCKED = "blocked"
+    RESERVED = "reserved"
+    STATUSES = [
+        (AVAILABLE, "Available"),
+        (HELD, "Held"),
+        (SOLD, "Sold"),
+        (BLOCKED, "Blocked"),
+        (RESERVED, "Reserved"),
+    ]
+
+    occurrence = models.ForeignKey(Occurrence, on_delete=models.CASCADE, related_name="seats")
+    seat = models.ForeignKey(Seat, on_delete=models.PROTECT, related_name="+")
+    tier = models.ForeignKey(PriceTier, on_delete=models.PROTECT, related_name="+")
+    price_minor = models.PositiveIntegerField()
+    status = models.CharField(max_length=10, choices=STATUSES, default=AVAILABLE, db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["occurrence", "seat"], name="one_row_per_seat_occurrence"
+            )
+        ]

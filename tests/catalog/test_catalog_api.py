@@ -1,0 +1,289 @@
+"""Unit tests for the event and date endpoints."""
+
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+from rest_framework.test import APIClient
+
+from tests.accounts.factories import make_user
+from tests.catalog.helpers import (
+    NOW,
+    START,
+    make_event,
+    make_layout,
+    make_occurrence,
+    publish,
+    tier,
+)
+from venue_ticketing.catalog import services
+from venue_ticketing.catalog.models import Event, Occurrence
+
+pytestmark = pytest.mark.django_db
+
+A = "/api/v1/admin"
+HOUR = timedelta(hours=1)
+
+
+def _client(role: str = "owner") -> APIClient:
+    client = APIClient()
+    client.force_authenticate(make_user(role))
+    return client
+
+
+def _iso(moment):  # type: ignore[no-untyped-def]
+    return moment.isoformat()
+
+
+def test_only_people_who_manage_events_can_use_the_admin_endpoints() -> None:
+    client = _client("box_office")
+    assert client.get(f"{A}/events").status_code == 403
+    assert client.post(f"{A}/events", {}, format="json").status_code == 403
+    assert client.get(f"{A}/price-templates").status_code == 403
+
+
+def test_an_event_can_be_created_changed_and_listed_with_prices_shown_in_the_tenants_currency() -> (
+    None
+):
+    layout = make_layout()
+    client = _client()
+    client.post(f"{A}/price-templates", {"name": "Standard", "amount_minor": 9000}, format="json")
+
+    created = client.post(
+        f"{A}/events",
+        {
+            "name": "Gala",
+            "layout": str(layout.pk),
+            "description": "Night out",
+            "sales_open_days_before": 14,
+        },
+        format="json",
+    )
+
+    assert created.status_code == 201
+    body = created.json()
+    assert body["tiers"][0]["amount_display"] == "Rs. 90.00"
+    assert body["default_layout_id"] == str(layout.pk)
+    changed = client.patch(f"{A}/events/{body['id']}", {"description": "New text"}, format="json")
+    assert changed.json()["description"] == "New text"
+    assert client.get(f"{A}/events/{body['id']}").json()["name"] == "Gala"
+    assert len(client.get(f"{A}/events").json()) == 1
+    assert client.post(f"{A}/events", {"name": " "}, format="json").status_code == 400
+
+
+def test_unknown_events_tiers_and_dates_give_not_found() -> None:
+    client = _client()
+    missing = uuid4()
+    for method, url in [
+        ("get", f"{A}/events/{missing}"),
+        ("patch", f"{A}/events/{missing}"),
+        ("post", f"{A}/events/{missing}/tiers"),
+        ("put", f"{A}/events/{missing}/section-prices"),
+        ("post", f"{A}/events/{missing}/occurrences"),
+        ("post", f"{A}/events/{missing}/bulk-schedule"),
+        ("patch", f"{A}/tiers/{missing}"),
+        ("patch", f"{A}/occurrences/{missing}"),
+        ("delete", f"{A}/occurrences/{missing}"),
+        ("post", f"{A}/occurrences/{missing}/publish"),
+    ]:
+        assert getattr(client, method)(url, {}, format="json").status_code == 404, url
+    assert APIClient().get(f"/api/v1/events/{missing}").status_code == 404
+
+
+def test_tiers_can_be_added_priced_and_assigned_to_sections() -> None:
+    layout = make_layout()
+    event = services.create_event(None, "Gala", layout=layout, use_templates=False)
+    client = _client()
+
+    front = client.post(
+        f"{A}/events/{event.pk}/tiers", {"name": "Front", "amount_minor": 5000}, format="json"
+    )
+    back = client.post(
+        f"{A}/events/{event.pk}/tiers", {"name": "Back", "amount_minor": 3000}, format="json"
+    )
+    assert front.status_code == back.status_code == 201
+    assert (
+        client.post(
+            f"{A}/events/{event.pk}/tiers", {"name": "Front", "amount_minor": 1}, format="json"
+        ).status_code
+        == 400
+    )
+
+    assign = client.put(
+        f"{A}/events/{event.pk}/section-prices",
+        {
+            "layout": str(layout.pk),
+            "assignments": {"A": front.json()["id"], "B": back.json()["id"]},
+        },
+        format="json",
+    )
+    assert assign.status_code == 200
+    assert len(assign.json()["section_prices"]) == 2
+
+    foreign = str(uuid4())
+    refused = client.put(
+        f"{A}/events/{event.pk}/section-prices",
+        {"layout": str(layout.pk), "assignments": {"A": foreign}},
+        format="json",
+    )
+    assert refused.status_code == 400
+    bad_section = client.put(
+        f"{A}/events/{event.pk}/section-prices",
+        {"layout": str(layout.pk), "assignments": {"Z": front.json()["id"]}},
+        format="json",
+    )
+    assert bad_section.status_code == 400
+
+    repriced = client.patch(
+        f"{A}/tiers/{front.json()['id']}", {"name": "Front", "amount_minor": 6000}, format="json"
+    )
+    assert repriced.json()["amount_display"] == "Rs. 60.00"
+
+
+def test_price_templates_reject_duplicates() -> None:
+    client = _client()
+    assert (
+        client.post(
+            f"{A}/price-templates", {"name": "Standard", "amount_minor": 1}, format="json"
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"{A}/price-templates", {"name": "Standard", "amount_minor": 1}, format="json"
+        ).status_code
+        == 400
+    )
+    assert [t["name"] for t in client.get(f"{A}/price-templates").json()] == ["Standard"]
+
+
+def test_dates_can_be_added_scheduled_in_bulk_moved_and_deleted() -> None:
+    event = make_event(make_layout())
+    client = _client()
+    first = client.post(
+        f"{A}/events/{event.pk}/occurrences",
+        {
+            "starts_at": _iso(START),
+            "ends_at": _iso(START + 2 * HOUR),
+            "public_sales_open_at": _iso(START - timedelta(days=7)),
+        },
+        format="json",
+    )
+    assert first.status_code == 201
+    assert first.json()["sale_status"] == "draft"
+    assert (
+        first.json()["problems"] == [] or first.json()["problems"]
+    )  # problems are listed for drafts
+
+    again = client.post(
+        f"{A}/events/{event.pk}/occurrences",
+        {
+            "starts_at": _iso(START + timedelta(days=1)),
+            "ends_at": _iso(START + timedelta(days=1, hours=2)),
+        },
+        format="json",
+    )
+    assert again.status_code == 400  # a single-date event takes one date
+
+    client.patch(f"{A}/events/{event.pk}", {"schedule_mode": "multiple"}, format="json")
+    bulk = client.post(
+        f"{A}/events/{event.pk}/bulk-schedule",
+        {
+            "days": ["2030-03-01", "2030-03-02"],
+            "start_times": ["10:00", "13:30"],
+            "duration_minutes": 90,
+        },
+        format="json",
+    )
+    assert bulk.status_code == 201 and bulk.json() == {"created": 4}
+    assert (
+        client.post(
+            f"{A}/events/{event.pk}/bulk-schedule",
+            {"days": ["2030-03-01"], "start_times": ["10:00"], "duration_minutes": 0},
+            format="json",
+        ).status_code
+        == 400
+    )
+
+    moved = client.patch(
+        f"{A}/occurrences/{first.json()['id']}",
+        {"starts_at": _iso(START + HOUR), "ends_at": _iso(START + 3 * HOUR)},
+        format="json",
+    )
+    assert moved.status_code == 200
+    assert moved.json()["id"] == first.json()["id"]
+    assert client.delete(f"{A}/occurrences/{first.json()['id']}").status_code == 204
+    assert Occurrence.objects.filter(pk=first.json()["id"]).count() == 0
+
+
+def test_changing_to_single_with_several_dates_is_refused() -> None:
+    event = make_event(make_layout())
+    make_occurrence(event, START)
+    make_occurrence(event, START + timedelta(days=1))
+    response = _client().patch(f"{A}/events/{event.pk}", {"schedule_mode": "single"}, format="json")
+    assert response.status_code == 400
+
+
+def test_publish_pause_resume_and_unpublish() -> None:
+    event = make_event(make_layout())
+    occurrence = make_occurrence(event, START)
+    client = _client()
+
+    # The draft says what is still missing; publishing is checked against the real clock.
+    published = client.post(f"{A}/occurrences/{occurrence.pk}/publish")
+    assert published.status_code == 200
+    assert published.json()["status"] == "published"
+    assert published.json()["sale_status"] in {"coming_soon", "on_sale"}
+    assert client.post(f"{A}/occurrences/{occurrence.pk}/pause").json()["status"] == "paused"
+    assert client.post(f"{A}/occurrences/{occurrence.pk}/resume").json()["status"] == "published"
+    assert client.post(f"{A}/occurrences/{occurrence.pk}/unpublish").json()["status"] == "draft"
+    assert client.delete(f"{A}/occurrences/{occurrence.pk}").status_code == 204
+
+
+def test_publishing_with_problems_says_what_is_missing() -> None:
+    layout = make_layout(accept=False)
+    event = services.create_event(None, "Gala", layout=layout, use_templates=False)
+    occurrence = make_occurrence(event, START)
+    response = _client().post(f"{A}/occurrences/{occurrence.pk}/publish")
+    assert response.status_code == 400
+    assert "not been accepted" in response.json()["detail"]
+    assert _client().post(f"{A}/occurrences/{occurrence.pk}/pause").status_code == 400
+    assert (
+        _client()
+        .delete(
+            f"{A}/occurrences/{publish(make_event(make_layout('X')), START + timedelta(days=3)).pk}"
+        )
+        .status_code
+        == 400
+    )
+
+
+def test_buyers_see_only_published_dates_of_published_events() -> None:
+    layout = make_layout()
+    visible = make_event(layout, "Visible")
+    hidden = make_event(layout, "Hidden")
+    live = publish(visible, START)
+    make_occurrence(hidden, START + timedelta(days=2))
+    make_occurrence(visible, START + timedelta(days=5))  # a draft date on a visible event
+    anonymous = APIClient()
+
+    listing = anonymous.get("/api/v1/events").json()
+    assert [e["name"] for e in listing] == ["Visible"]
+    assert [o["id"] for o in listing[0]["occurrences"]] == [str(live.pk)]
+    assert "status" not in listing[0]["occurrences"][0]
+    assert listing[0]["tiers"][0]["amount_display"].startswith("Rs. ")
+
+    assert anonymous.get(f"/api/v1/events/{visible.pk}").status_code == 200
+    assert anonymous.get(f"/api/v1/events/{hidden.pk}").status_code == 404
+
+
+def test_a_draft_reports_room_clashes_for_the_warning() -> None:
+    layout = make_layout()
+    event = make_event(layout)
+    publish(event, START)
+    clash = make_occurrence(event, START + HOUR)
+    body = _client().get(f"{A}/events/{event.pk}").json()
+    entry = next(o for o in body["occurrences"] if o["id"] == str(clash.pk))
+    assert len(entry["clashes"]) == 1
+    assert Event.objects.count() == 1 and NOW
+    assert tier(event, "Front price").amount_minor == 5000

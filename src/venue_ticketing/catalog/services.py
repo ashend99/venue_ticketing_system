@@ -1,0 +1,548 @@
+"""Rules for events, prices and occurrences."""
+
+import hashlib
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from venue_ticketing.accounts.models import User
+from venue_ticketing.audit.services import record
+from venue_ticketing.core.models import TenantSettings
+from venue_ticketing.venues.models import Layout, Seat
+
+from .models import (
+    Event,
+    Occurrence,
+    OccurrencePrice,
+    OccurrenceSeat,
+    PriceTier,
+    SectionTier,
+)
+
+
+class CatalogError(Exception):
+    """A change to events or occurrences that the rules do not allow."""
+
+
+@dataclass(frozen=True)
+class Problem:
+    """One reason an occurrence cannot be published."""
+
+    code: str
+    message: str
+
+
+# Other parts of the system (payments, later) add their own publish checks here.
+PublishCheck = Callable[[Occurrence], list[Problem]]
+_publish_checks: list[PublishCheck] = []
+
+
+def register_publish_check(check: PublishCheck) -> None:
+    """Add a check that must pass before an occurrence can be published."""
+    _publish_checks.append(check)
+
+
+def db_now() -> datetime:
+    """The database clock, so a web server with a wrong clock cannot open or close sales."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT clock_timestamp()")
+        row = cursor.fetchone()
+    if row is None:  # pragma: no cover - SELECT always returns a row
+        raise RuntimeError("The database gave no time.")
+    return row[0]
+
+
+# ---- events, tiers ----------------------------------------------------------------------------
+
+
+@transaction.atomic
+def create_event(
+    user: User | None,
+    name: str,
+    *,
+    layout: Layout | None = None,
+    use_templates: bool = True,
+    **fields: Any,
+) -> Event:
+    """Create an event. Price tiers are copied from the templates unless told otherwise."""
+    if not name.strip():
+        raise CatalogError("An event needs a name.")
+    event = Event.objects.create(
+        name=name.strip(),
+        default_layout=layout,
+        default_room=layout.room if layout else None,
+        **fields,
+    )
+    if use_templates:
+        PriceTier.objects.bulk_create(
+            [
+                PriceTier(
+                    event=event, name=t.name, amount_minor=t.amount_minor, sort_order=t.sort_order
+                )
+                for t in PriceTier.objects.filter(event__isnull=True)
+            ]
+        )
+    record(user, "event.created", f"Created event {event.name}", event)
+    return event
+
+
+@transaction.atomic
+def add_tier(
+    user: User | None, event: Event | None, name: str, amount_minor: int, sort_order: int = 0
+) -> PriceTier:
+    """Add a price tier to an event, or a template when ``event`` is None."""
+    if not name.strip():
+        raise CatalogError("A price tier needs a name.")
+    if amount_minor < 0:
+        raise CatalogError("A price cannot be negative.")
+    if PriceTier.objects.filter(event=event, name=name.strip()).exists():
+        raise CatalogError("That price name is already used.")
+    tier = PriceTier.objects.create(
+        event=event, name=name.strip(), amount_minor=amount_minor, sort_order=sort_order
+    )
+    record(user, "tier.created", f"Added price {tier.name}", event or tier)
+    return tier
+
+
+@transaction.atomic
+def assign_sections(
+    user: User | None, event: Event, layout: Layout, assignments: dict[str, PriceTier]
+) -> None:
+    """Choose a price tier for sections of a layout. Keys are section keys."""
+    sections = {s.key: s for s in layout.sections.all()}
+    for key, tier in assignments.items():
+        if key not in sections:
+            raise CatalogError(f"Unknown section {key}.")
+        if tier.event_id != event.pk:
+            raise CatalogError("A section can only use the event's own prices.")
+    for key, tier in assignments.items():
+        SectionTier.objects.update_or_create(
+            event=event, section=sections[key], defaults={"tier": tier}
+        )
+    record(user, "event.prices_assigned", f"Assigned prices on {event.name}", event)
+
+
+@transaction.atomic
+def set_schedule_mode(event: Event, mode: str) -> Event:
+    """Switch between single and multiple dates. Back to single only with one occurrence."""
+    if mode == Event.SINGLE and event.occurrences.exclude(status=Occurrence.CANCELLED).count() > 1:
+        raise CatalogError("This event has several dates. Remove them before going back to one.")
+    event.schedule_mode = mode
+    event.save(update_fields=["schedule_mode", "updated_at"])
+    return event
+
+
+# ---- occurrences ------------------------------------------------------------------------------
+
+
+def _default_sales_times(event: Event, starts_at: datetime) -> tuple[datetime, datetime]:
+    days = event.sales_open_days_before
+    opens = starts_at - timedelta(days=days) if days is not None else timezone.now()
+    return min(opens, starts_at), starts_at  # closing defaults to the start time
+
+
+def check_sales_times(
+    starts_at: datetime,
+    public_open: datetime,
+    close: datetime,
+    staff_open: datetime | None,
+) -> None:
+    """Sales times must run: staff open (optional) <= public open < close <= start."""
+    if not public_open < close:
+        raise CatalogError("Sales must open before they close.")
+    if close > starts_at:
+        raise CatalogError("Sales cannot close after the start.")
+    if staff_open is not None and staff_open > public_open:
+        raise CatalogError("Staff sales cannot open after public sales.")
+
+
+@transaction.atomic
+def create_occurrence(
+    user: User | None,
+    event: Event,
+    starts_at: datetime,
+    ends_at: datetime,
+    *,
+    layout: Layout | None = None,
+    public_sales_open_at: datetime | None = None,
+    sales_close_at: datetime | None = None,
+    staff_sales_open_at: datetime | None = None,
+) -> Occurrence:
+    """Add a date and time to an event, as a draft."""
+    layout = layout or event.default_layout
+    if layout is None:
+        raise CatalogError("Choose a layout for this date and time.")
+    if ends_at <= starts_at:
+        raise CatalogError("A showing must end after it starts.")
+    default_open, default_close = _default_sales_times(event, starts_at)
+    opens = public_sales_open_at or default_open
+    close = sales_close_at or default_close
+    check_sales_times(starts_at, opens, close, staff_sales_open_at)
+    if (
+        event.schedule_mode == Event.SINGLE
+        and event.occurrences.exclude(status=Occurrence.CANCELLED).exists()
+    ):
+        raise CatalogError("This event has one date. Switch it to several dates first.")
+    occurrence = Occurrence.objects.create(
+        event=event,
+        room=layout.room,
+        layout=layout,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        public_sales_open_at=opens,
+        sales_close_at=close,
+        staff_sales_open_at=staff_sales_open_at,
+    )
+    record(user, "occurrence.created", f"Added {occurrence}", occurrence)
+    return occurrence
+
+
+def busy_window(occurrence: Occurrence) -> tuple[datetime, datetime]:
+    """The span a room is taken: the start to the end plus the room's gap."""
+    gap = timedelta(minutes=occurrence.room.gap_minutes)
+    return occurrence.starts_at, occurrence.ends_at + gap
+
+
+def overlap_warnings(occurrence: Occurrence) -> list[Occurrence]:
+    """Published occurrences in the same room that clash with this one (used for draft warnings)."""
+    start, end = busy_window(occurrence)
+    return list(
+        Occurrence.objects.filter(
+            room=occurrence.room,
+            status__in=[Occurrence.PUBLISHED, Occurrence.PAUSED],
+            starts_at__lt=end,
+            busy_until__gt=start,
+        )
+        .exclude(pk=occurrence.pk)
+        .select_related("event")
+    )
+
+
+def publish_problems(occurrence: Occurrence, now: datetime | None = None) -> list[Problem]:
+    """Everything that stops this occurrence being published right now."""
+    now = now or db_now()
+    problems: list[Problem] = []
+    if occurrence.status == Occurrence.CANCELLED:
+        return [Problem("cancelled", "This date has been cancelled.")]
+    if occurrence.starts_at <= now:
+        problems.append(Problem("past", "The start must be in the future."))
+    layout = occurrence.layout
+    if layout.accepted_at is None:
+        problems.append(Problem("layout_not_accepted", "The layout has not been accepted yet."))
+    in_service = layout.seats.filter(service_status=Seat.IN_SERVICE)
+    if not in_service.exists():
+        problems.append(Problem("no_seats", "The layout has no seats in service."))
+    else:
+        priced = SectionTier.objects.filter(event=occurrence.event).values("section_id")
+        unpriced = in_service.exclude(section_id__in=priced).values("section__name").distinct()
+        names = sorted(row["section__name"] for row in unpriced)
+        if names:
+            problems.append(
+                Problem("unpriced_sections", f"No price is set for: {', '.join(names)}.")
+            )
+    try:
+        check_sales_times(
+            occurrence.starts_at,
+            occurrence.public_sales_open_at,
+            occurrence.sales_close_at,
+            occurrence.staff_sales_open_at,
+        )
+    except CatalogError as error:
+        problems.append(Problem("sales_times", str(error)))
+    for check in _publish_checks:
+        problems.extend(check(occurrence))
+    return problems
+
+
+@transaction.atomic
+def publish_occurrence(
+    occurrence: Occurrence, user: User | None = None, now: datetime | None = None
+) -> Occurrence:
+    """Publish an occurrence: check it, create its seat records and mark it published.
+
+    One transaction. Pressing the button twice publishes once, and a failed publish leaves no
+    seat records behind.
+    """
+    occurrence = (
+        Occurrence.objects.select_for_update()
+        .select_related("room", "layout", "event")
+        .get(pk=occurrence.pk)
+    )
+    if occurrence.status in (Occurrence.PUBLISHED, Occurrence.PAUSED):
+        return occurrence
+    problems = publish_problems(occurrence, now)
+    if problems:
+        raise CatalogError(" ".join(p.message for p in problems))
+
+    occurrence.status = Occurrence.PUBLISHED
+    occurrence.published_at = now or timezone.now()
+    occurrence.package_version = occurrence.layout.package_version
+    occurrence.busy_until = busy_window(occurrence)[1]
+    try:
+        with transaction.atomic():
+            occurrence.save()
+    except IntegrityError as error:
+        raise CatalogError("The room is already in use at that time.") from error
+
+    tiers = {
+        st.section_id: st.tier
+        for st in SectionTier.objects.filter(event=occurrence.event).select_related("tier")
+    }
+    overrides = {o.tier_id: o.amount_minor for o in occurrence.price_overrides.all()}
+    OccurrenceSeat.objects.bulk_create(
+        [
+            OccurrenceSeat(
+                occurrence=occurrence,
+                seat=seat,
+                tier=tiers[seat.section_id],
+                price_minor=overrides.get(
+                    tiers[seat.section_id].pk, tiers[seat.section_id].amount_minor
+                ),
+            )
+            for seat in occurrence.layout.seats.all()
+        ]
+    )
+    record(user, "occurrence.published", f"Published {occurrence}", occurrence)
+    return occurrence
+
+
+def _taken(occurrence: Occurrence) -> bool:
+    return occurrence.seats.exclude(status=OccurrenceSeat.AVAILABLE).exists()
+
+
+@transaction.atomic
+def unpublish_occurrence(occurrence: Occurrence, user: User | None = None) -> Occurrence:
+    """Back to draft, only while nothing is held, reserved, blocked or sold."""
+    occurrence = Occurrence.objects.select_for_update().get(pk=occurrence.pk)
+    if occurrence.status == Occurrence.DRAFT:
+        return occurrence
+    if occurrence.status == Occurrence.CANCELLED:
+        raise CatalogError("A cancelled date cannot go back to draft.")
+    if _taken(occurrence):
+        raise CatalogError(
+            "Seats are already held, sold or set aside, so this cannot go back to draft."
+        )
+    occurrence.seats.all().delete()
+    occurrence.status = Occurrence.DRAFT
+    occurrence.published_at = None
+    occurrence.busy_until = None
+    occurrence.package_version = None
+    occurrence.save()
+    record(user, "occurrence.unpublished", f"Back to draft: {occurrence}", occurrence)
+    return occurrence
+
+
+@transaction.atomic
+def set_paused(occurrence: Occurrence, paused: bool, user: User | None = None) -> Occurrence:
+    """Pause or resume sales. Holds and payments already started can finish."""
+    occurrence = Occurrence.objects.select_for_update().get(pk=occurrence.pk)
+    wanted = Occurrence.PAUSED if paused else Occurrence.PUBLISHED
+    if occurrence.status not in (Occurrence.PUBLISHED, Occurrence.PAUSED):
+        raise CatalogError("Only a published date can be paused or resumed.")
+    if occurrence.status != wanted:
+        occurrence.status = wanted
+        occurrence.save(update_fields=["status", "updated_at"])
+        record(
+            user,
+            "occurrence.paused" if paused else "occurrence.resumed",
+            str(occurrence),
+            occurrence,
+        )
+    return occurrence
+
+
+@transaction.atomic
+def reschedule_occurrence(
+    occurrence: Occurrence, starts_at: datetime, ends_at: datetime, user: User | None = None
+) -> Occurrence:
+    """Change the time. The occurrence keeps its ID, so orders and tickets stay attached.
+
+    After a sale the change must go through the postponement flow instead.
+    """
+    occurrence = Occurrence.objects.select_for_update().select_related("room").get(pk=occurrence.pk)
+    if ends_at <= starts_at:
+        raise CatalogError("A showing must end after it starts.")
+    if occurrence.status != Occurrence.DRAFT and _taken(occurrence):
+        raise CatalogError(
+            "Seats are already sold or held, so the time must be changed by postponing."
+        )
+    # Keep the sales window the same distance from the start.
+    shift = starts_at - occurrence.starts_at
+    occurrence.starts_at, occurrence.ends_at = starts_at, ends_at
+    occurrence.public_sales_open_at += shift
+    occurrence.sales_close_at += shift
+    if occurrence.staff_sales_open_at:
+        occurrence.staff_sales_open_at += shift
+    if occurrence.status in (Occurrence.PUBLISHED, Occurrence.PAUSED):
+        occurrence.busy_until = busy_window(occurrence)[1]
+    try:
+        with transaction.atomic():
+            occurrence.save()
+    except IntegrityError as error:
+        raise CatalogError("The room is already in use at that time.") from error
+    record(user, "occurrence.rescheduled", f"Moved {occurrence}", occurrence)
+    return occurrence
+
+
+@transaction.atomic
+def set_price_override(
+    user: User | None, occurrence: Occurrence, tier: PriceTier, amount_minor: int | None
+) -> None:
+    """Override (or clear) one tier's price for one occurrence. Only before publishing."""
+    if occurrence.status != Occurrence.DRAFT:
+        raise CatalogError("Prices on a published date change through the event's prices.")
+    if tier.event_id != occurrence.event_id:
+        raise CatalogError("That price belongs to a different event.")
+    if amount_minor is None:
+        OccurrencePrice.objects.filter(occurrence=occurrence, tier=tier).delete()
+    else:
+        OccurrencePrice.objects.update_or_create(
+            occurrence=occurrence, tier=tier, defaults={"amount_minor": amount_minor}
+        )
+    record(user, "occurrence.price_override", f"Price override on {occurrence}", occurrence)
+
+
+@transaction.atomic
+def change_tier_price(user: User | None, tier: PriceTier, amount_minor: int) -> PriceTier:
+    """Change a tier's price. New seats pick it up; seats already created keep their price."""
+    if amount_minor < 0:
+        raise CatalogError("A price cannot be negative.")
+    old = tier.amount_minor
+    tier.amount_minor = amount_minor
+    tier.save(update_fields=["amount_minor", "updated_at"])
+    record(user, "tier.price_changed", f"{tier.name}: {old} to {amount_minor}", tier)
+    return tier
+
+
+def delete_occurrence(occurrence: Occurrence, user: User | None = None) -> None:
+    """Drafts can be deleted. Anything published must be unpublished or cancelled first."""
+    if occurrence.status != Occurrence.DRAFT:
+        raise CatalogError("Only a draft can be deleted.")
+    with transaction.atomic():
+        record(user, "occurrence.deleted", f"Deleted {occurrence}", occurrence)
+        occurrence.delete()
+
+
+# ---- bulk scheduling --------------------------------------------------------------------------
+
+
+def bulk_schedule(
+    user: User | None,
+    event: Event,
+    days: Iterable[date],
+    start_times: Iterable[time],
+    duration_minutes: int,
+    layout: Layout | None = None,
+    zone_name: str | None = None,
+) -> list[Occurrence]:
+    """Create draft occurrences, one per day and start time, in the tenant's time zone."""
+    if duration_minutes <= 0:
+        raise CatalogError("The duration must be longer than zero.")
+    zone = ZoneInfo(zone_name or TenantSettings.load().time_zone)
+    made = []
+    with transaction.atomic():
+        if event.schedule_mode == Event.SINGLE:
+            event = set_schedule_mode(event, Event.MULTIPLE)
+        for day in days:
+            for at in start_times:
+                start = datetime.combine(day, at, tzinfo=zone)
+                made.append(
+                    create_occurrence(
+                        user,
+                        event,
+                        start,
+                        start + timedelta(minutes=duration_minutes),
+                        layout=layout,
+                    )
+                )
+    return made
+
+
+def publish_many(occurrence_ids: Iterable[Any], user: User | None = None) -> dict[str, Any]:
+    """Publish several occurrences, each in its own transaction, and report progress.
+
+    Safe to run again after an interruption: already-published ones are skipped, so nothing is
+    duplicated. Failures are reported per occurrence and do not stop the rest.
+    """
+    published, failed = 0, {}
+    for occurrence in Occurrence.objects.filter(pk__in=list(occurrence_ids)).order_by("starts_at"):
+        try:
+            publish_occurrence(occurrence, user)
+            published += 1
+        except CatalogError as error:
+            failed[str(occurrence.pk)] = str(error)
+    return {"published": published, "failed": failed}
+
+
+# ---- sale status and availability -------------------------------------------------------------
+
+
+def sale_status(occurrence: Occurrence, now: datetime | None = None, staff: bool = False) -> str:
+    """Where sales stand, worked out from the clock. No job has to run on time to open sales.
+
+    Opening is inclusive and closing is exclusive: at exactly the open time sales are open, and
+    at exactly the close time they are closed.
+    """
+    if occurrence.status == Occurrence.DRAFT:
+        return "draft"
+    if occurrence.status == Occurrence.CANCELLED:
+        return "cancelled"
+    if occurrence.status == Occurrence.PAUSED:
+        return "paused"
+    now = now or db_now()
+    opens = occurrence.public_sales_open_at
+    if staff and occurrence.staff_sales_open_at:
+        opens = min(opens, occurrence.staff_sales_open_at)
+    if now >= occurrence.sales_close_at:
+        return "closed"
+    if now < opens:
+        return "coming_soon"
+    return "on_sale"
+
+
+_STATUS_CHARS = {
+    OccurrenceSeat.AVAILABLE: "A",
+    OccurrenceSeat.HELD: "H",
+    OccurrenceSeat.SOLD: "S",
+    OccurrenceSeat.BLOCKED: "B",
+    OccurrenceSeat.RESERVED: "R",
+}
+
+
+def availability_string(occurrence: Occurrence) -> str:
+    """One character per seat in the layout's seat order: A, H, S, B, R, or O (out of service).
+
+    Character n always means the same seat, because the order is the layout's own.
+    """
+    rows = (
+        occurrence.seats.select_related("seat")
+        .order_by("seat__sort_order", "seat__seat_key")
+        .values_list("status", "seat__service_status")
+    )
+    chars = []
+    for status, service in rows:
+        if status in (OccurrenceSeat.SOLD, OccurrenceSeat.HELD):
+            chars.append(_STATUS_CHARS[status])  # a sold or held seat stays visible as such
+        elif service == Seat.OUT_OF_SERVICE:
+            chars.append("O")
+        else:
+            chars.append(_STATUS_CHARS[status])
+    return "".join(chars)
+
+
+def availability_tag(availability: str) -> str:
+    """A short hash of the availability string, so unchanged data can be answered cheaply."""
+    return hashlib.sha256(availability.encode()).hexdigest()[:16]
+
+
+def visible_events() -> Any:
+    """Events buyers can see: those with at least one published (or paused) occurrence."""
+    return Event.objects.filter(
+        Q(occurrences__status=Occurrence.PUBLISHED) | Q(occurrences__status=Occurrence.PAUSED)
+    ).distinct()

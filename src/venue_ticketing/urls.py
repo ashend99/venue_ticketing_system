@@ -2,7 +2,9 @@
 
 from django.urls import include, path
 
+from venue_ticketing.catalog.urls import public_urlpatterns as public_catalog_urls
 from venue_ticketing.observability.views import metrics
+from venue_ticketing.venues.urls import public_urlpatterns as public_venue_urls
 
 urlpatterns = [
     path("metrics", metrics, name="metrics"),
@@ -12,5 +14,10 @@ urlpatterns = [
     path("api/v1/admin/", include("venue_ticketing.accounts.staff_urls")),
     path("api/v1/admin/", include("venue_ticketing.audit.urls")),
     path("api/v1/admin/", include("venue_ticketing.approvals.urls")),
+    path("api/v1/admin/", include("venue_ticketing.venues.urls")),
+    path("api/v1/admin/", include("venue_ticketing.catalog.urls")),
+    path("api/v1/admin/", include("venue_ticketing.tenant_setup.urls")),
+    path("api/v1/", include(public_venue_urls)),
+    path("api/v1/", include(public_catalog_urls)),
     path("api/v1/", include("venue_ticketing.core.urls")),
 ]

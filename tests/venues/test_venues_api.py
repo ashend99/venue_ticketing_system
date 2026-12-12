@@ -1,0 +1,170 @@
+"""Unit tests for the venue endpoints."""
+
+from uuid import uuid4
+
+import pytest
+from rest_framework.test import APIClient
+
+from tests.accounts.factories import make_user
+from tests.catalog.helpers import (
+    NOW,
+    make_event,
+    make_layout,
+    make_occurrence,
+    make_room,
+    seat_list,
+)
+from venue_ticketing.catalog import services as catalog
+from venue_ticketing.venues.models import Layout, Location, Room
+
+pytestmark = pytest.mark.django_db
+
+A = "/api/v1/admin"
+
+
+def _client(role: str = "owner") -> APIClient:
+    client = APIClient()
+    client.force_authenticate(make_user(role))
+    return client
+
+
+def test_the_tree_lists_places_rooms_layouts_and_which_levels_to_show() -> None:
+    layout = make_layout()
+    body = _client().get(f"{A}/venues").json()
+
+    assert body["levels"] == {"show_locations": False, "show_rooms": False, "show_layouts": False}
+    room = body["locations"][0]["rooms"][0]
+    assert room["name"] == "Hall 1"
+    summary = room["layouts"][0]
+    assert summary["id"] == str(layout.pk)
+    assert (summary["seat_count"], summary["accepted"], summary["locked"]) == (6, True, False)
+
+
+def test_locations_rooms_and_layouts_can_be_created_with_unique_names() -> None:
+    client = _client()
+    location = client.post(
+        f"{A}/locations", {"name": "Annex", "address": "1 Main St"}, format="json"
+    )
+    assert location.status_code == 201
+    assert client.post(f"{A}/locations", {"name": "annex"}, format="json").status_code == 400
+
+    room = client.post(
+        f"{A}/rooms",
+        {"location": location.json()["id"], "name": "Hall", "gap_minutes": 30},
+        format="json",
+    )
+    assert room.status_code == 201
+    assert (
+        client.post(
+            f"{A}/rooms", {"location": location.json()["id"], "name": "HALL"}, format="json"
+        ).status_code
+        == 400
+    )
+    assert client.post(f"{A}/rooms", {"name": "No place"}, format="json").status_code == 400
+
+    layout = client.post(
+        f"{A}/layouts", {"room": room.json()["id"], "name": "Concert"}, format="json"
+    )
+    assert layout.status_code == 201
+    assert layout.json()["kind"] == "fixed"
+    assert (
+        client.post(
+            f"{A}/layouts", {"room": room.json()["id"], "name": "concert"}, format="json"
+        ).status_code
+        == 400
+    )
+
+
+def test_a_room_can_be_renamed_and_given_a_gap() -> None:
+    room = make_room()
+    client = _client()
+    response = client.patch(
+        f"{A}/rooms/{room.pk}", {"name": "Main hall", "gap_minutes": 45}, format="json"
+    )
+    assert response.json() == {"id": str(room.pk), "name": "Main hall", "gap_minutes": 45}
+    only_gap = client.patch(f"{A}/rooms/{room.pk}", {"gap_minutes": 10}, format="json")
+    assert only_gap.json()["name"] == "Main hall"
+    assert client.patch(f"{A}/rooms/{uuid4()}", {}, format="json").status_code == 404
+
+
+def test_seats_can_be_saved_accepted_and_copied() -> None:
+    client = _client()
+    layout = Layout.objects.create(room=make_room(), name="New")
+
+    saved = client.put(f"{A}/layouts/{layout.pk}/seats", seat_list(), format="json")
+    assert saved.status_code == 200 and saved.json()["seat_count"] == 6
+
+    assert client.post(f"{A}/layouts/{layout.pk}/accept").json()["accepted"] is True
+    copy = client.post(f"{A}/layouts/{layout.pk}/copy")
+    assert copy.status_code == 201
+    assert copy.json()["copied_from"] == str(layout.pk)
+    assert copy.json()["accepted"] is False
+
+
+def test_bad_seat_lists_and_empty_acceptance_are_refused() -> None:
+    client = _client()
+    layout = Layout.objects.create(room=make_room(), name="New")
+    assert (
+        client.put(
+            f"{A}/layouts/{layout.pk}/seats", {"sections": [], "seats": []}, format="json"
+        ).status_code
+        == 400
+    )
+    assert client.post(f"{A}/layouts/{layout.pk}/accept").status_code == 400
+
+
+def test_saving_seats_on_a_locked_layout_returns_the_copy() -> None:
+    layout = make_layout()
+    catalog.publish_occurrence(make_occurrence(make_event(layout)), now=NOW)
+
+    response = _client().put(f"{A}/layouts/{layout.pk}/seats", seat_list(), format="json")
+
+    assert response.json()["id"] != str(layout.pk)
+    assert response.json()["copied_from"] == str(layout.pk)
+
+
+def test_unknown_layouts_and_rooms_give_not_found() -> None:
+    client = _client()
+    missing = uuid4()
+    assert client.put(f"{A}/layouts/{missing}/seats", {}, format="json").status_code == 404
+    assert client.post(f"{A}/layouts/{missing}/accept").status_code == 404
+    assert client.post(f"{A}/layouts/{missing}/copy").status_code == 404
+    assert APIClient().get(f"/api/v1/layouts/{missing}").status_code == 404
+
+
+def test_seats_can_be_marked_out_of_service_across_chosen_layouts() -> None:
+    layout = make_layout()
+    other = make_layout("Conference", room=layout.room)
+    client = _client("manager")
+
+    body = {
+        "layout": str(layout.pk),
+        "seat_keys": ["A1"],
+        "in_service": False,
+        "reason": "Broken",
+        "also_layouts": [str(other.pk)],
+    }
+    response = client.post(f"{A}/seats/service", body, format="json")
+
+    assert response.json() == {"changed": 2}
+    missing_reason = client.post(f"{A}/seats/service", {**body, "reason": ""}, format="json")
+    assert missing_reason.status_code == 400
+
+
+def test_box_office_may_mark_seats_but_not_manage_layouts() -> None:
+    layout = make_layout()
+    client = _client("box_office")
+    body = {"layout": str(layout.pk), "seat_keys": ["A1"], "in_service": False, "reason": "Broken"}
+    # Box office is allowed this action by default.
+    assert client.post(f"{A}/seats/service", body, format="json").status_code == 200
+    assert client.get(f"{A}/venues").status_code == 403
+    assert client.post(f"{A}/locations", {"name": "x"}, format="json").status_code == 403
+
+
+def test_the_buyers_layout_view_is_public_and_lists_seats_in_order() -> None:
+    layout = make_layout()
+    body = APIClient().get(f"/api/v1/layouts/{layout.pk}").json()
+    assert body["room"] == "Hall 1" and body["location"] == "Main building"
+    assert [s["seat_key"] for s in body["seats"]] == ["A1", "A2", "A3", "B1", "B2", "B3"]
+    assert [s["key"] for s in body["sections"]] == ["A", "B"]
+    assert Location.objects.count() == 1 and Room.objects.count() == 1

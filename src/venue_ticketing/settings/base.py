@@ -22,6 +22,7 @@ ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.
 INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
+    "django.contrib.postgres",
     "django.contrib.sessions",
     "django.contrib.messages",
     "rest_framework",
@@ -31,6 +32,8 @@ INSTALLED_APPS = [
     "venue_ticketing.accounts",
     "venue_ticketing.audit",
     "venue_ticketing.approvals",
+    "venue_ticketing.venues",
+    "venue_ticketing.catalog",
     "venue_ticketing.events",
     "venue_ticketing.observability",
     "venue_ticketing.health",

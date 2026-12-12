@@ -1,0 +1,475 @@
+"""Endpoints for events, prices and occurrences."""
+
+from datetime import datetime, time
+from typing import Any, cast
+
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers, status
+from rest_framework.permissions import AllowAny
+from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from venue_ticketing.access.permissions import has_action
+from venue_ticketing.accounts.models import User
+from venue_ticketing.core.api_errors import guarded, not_found
+from venue_ticketing.core.models import TenantSettings
+from venue_ticketing.venues.models import Layout
+
+from . import services
+from .models import Event, Occurrence, PriceTier
+from .services import CatalogError
+
+
+def _tier(tier: PriceTier, settings: TenantSettings) -> dict[str, Any]:
+    return {
+        "id": str(tier.pk),
+        "name": tier.name,
+        "amount_minor": tier.amount_minor,
+        # Every price comes with its display form, so no screen formats money itself.
+        "amount_display": settings.format_amount(tier.amount_minor),
+    }
+
+
+def occurrence_data(occurrence: Occurrence, staff: bool = False) -> dict[str, Any]:
+    """An occurrence with its sale status."""
+    data: dict[str, Any] = {
+        "id": str(occurrence.pk),
+        "room": occurrence.room.name,
+        "location": occurrence.room.location.name,
+        "layout_id": str(occurrence.layout_id),
+        "starts_at": occurrence.starts_at,
+        "ends_at": occurrence.ends_at,
+        "public_sales_open_at": occurrence.public_sales_open_at,
+        "sales_close_at": occurrence.sales_close_at,
+        "sale_status": services.sale_status(occurrence, staff=staff),
+    }
+    if staff:
+        data["status"] = occurrence.status
+        data["staff_sales_open_at"] = occurrence.staff_sales_open_at
+        data["problems"] = [
+            {"code": p.code, "message": p.message}
+            for p in services.publish_problems(occurrence)
+            if occurrence.status == Occurrence.DRAFT
+        ]
+        data["clashes"] = [str(o.pk) for o in services.overlap_warnings(occurrence)]
+    return data
+
+
+def event_data(event: Event, staff: bool = False) -> dict[str, Any]:
+    """An event with its tiers and dates. Buyers only see published dates."""
+    settings = TenantSettings.load()
+    visible = (
+        event.occurrences.all()
+        if staff
+        else event.occurrences.filter(status__in=[Occurrence.PUBLISHED, Occurrence.PAUSED])
+    )
+    occurrences = visible.select_related("room__location")
+    return {
+        "id": str(event.pk),
+        "name": event.name,
+        "description": event.description,
+        "image_url": event.image_url,
+        "schedule_mode": event.schedule_mode,
+        "default_layout_id": str(event.default_layout_id) if event.default_layout_id else None,
+        "tiers": [_tier(t, settings) for t in event.tiers.all()],
+        "section_prices": {
+            f"{st.section.layout_id}:{st.section.key}": str(st.tier_id)
+            for st in event.section_tiers.select_related("section")
+        },
+        "occurrences": [occurrence_data(o, staff) for o in occurrences],
+    }
+
+
+# ---- public ---------------------------------------------------------------------------------
+
+
+class PublicEventListView(APIView):
+    """Events buyers can see."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [AllowAny]
+
+    @extend_schema(responses=serializers.ListField())
+    def get(self, request: Request) -> Response:
+        """Events with at least one published date."""
+        return Response([event_data(e) for e in services.visible_events()])
+
+
+class PublicEventDetailView(APIView):
+    """One event, as buyers see it."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [AllowAny]
+
+    @extend_schema(responses=serializers.DictField())
+    def get(self, request: Request, event_id: str) -> Response:
+        """The event, or 404 when it has no published date."""
+        event = services.visible_events().filter(pk=event_id).first()
+        return Response(event_data(event)) if event else not_found()
+
+
+# ---- staff ----------------------------------------------------------------------------------
+
+
+class EventInput(serializers.Serializer[Any]):
+    """Create or change an event."""
+
+    name = serializers.CharField(max_length=200, required=False)
+    description = serializers.CharField(required=False, allow_blank=True)
+    image_url = serializers.URLField(required=False, allow_blank=True)
+    layout = serializers.PrimaryKeyRelatedField(queryset=Layout.objects.all(), required=False)
+    schedule_mode = serializers.ChoiceField(choices=[Event.SINGLE, Event.MULTIPLE], required=False)
+    sales_open_days_before = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+
+
+class EventListView(APIView):
+    """List events and create new ones."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(responses=serializers.ListField())
+    def get(self, request: Request) -> Response:
+        """Every event, drafts included."""
+        return Response([event_data(e, staff=True) for e in Event.objects.all()])
+
+    @extend_schema(request=EventInput, responses={201: serializers.DictField()})
+    def post(self, request: Request) -> Response:
+        """Create an event, with prices copied from the templates."""
+        data = EventInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = dict(data.validated_data)
+        name = v.pop("name", "")
+        layout = v.pop("layout", None)
+        mode = v.pop("schedule_mode", Event.SINGLE)
+        event, error = guarded(
+            lambda: services.create_event(
+                cast(User, request.user), name, layout=layout, schedule_mode=mode, **v
+            ),
+            (CatalogError,),
+        )
+        return error or Response(event_data(cast(Event, event), True), status=201)
+
+
+class EventDetailView(APIView):
+    """Read or change one event."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(responses=serializers.DictField())
+    def get(self, request: Request, event_id: str) -> Response:
+        """The event with all its dates."""
+        event = Event.objects.filter(pk=event_id).first()
+        return Response(event_data(event, True)) if event else not_found()
+
+    @extend_schema(request=EventInput, responses=serializers.DictField())
+    def patch(self, request: Request, event_id: str) -> Response:
+        """Change the description, image, sales rule or single/multiple setting."""
+        event = Event.objects.filter(pk=event_id).first()
+        if event is None:
+            return not_found()
+        data = EventInput(data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+
+        def change() -> Event:
+            if "schedule_mode" in v:
+                services.set_schedule_mode(event, v["schedule_mode"])
+            for field in ("name", "description", "image_url", "sales_open_days_before"):
+                if field in v:
+                    setattr(event, field, v[field])
+            event.save()
+            return event
+
+        result, error = guarded(change, (CatalogError,))
+        return error or Response(event_data(cast(Event, result), True))
+
+
+class TierInput(serializers.Serializer[Any]):
+    """A price tier."""
+
+    name = serializers.CharField(max_length=100)
+    amount_minor = serializers.IntegerField(min_value=0)
+
+
+class TierCreateView(APIView):
+    """Add a tier to an event."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(request=TierInput, responses={201: serializers.DictField()})
+    def post(self, request: Request, event_id: str) -> Response:
+        """Create the tier."""
+        event = Event.objects.filter(pk=event_id).first()
+        if event is None:
+            return not_found()
+        data = TierInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        tier, error = guarded(
+            lambda: services.add_tier(
+                cast(User, request.user),
+                event,
+                data.validated_data["name"],
+                data.validated_data["amount_minor"],
+            ),
+            (CatalogError,),
+        )
+        return error or Response(_tier(cast(PriceTier, tier), TenantSettings.load()), status=201)
+
+
+class TierDetailView(APIView):
+    """Change a tier's price."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(request=TierInput, responses=serializers.DictField())
+    def patch(self, request: Request, tier_id: str) -> Response:
+        """New seats use the new price; existing seats keep theirs."""
+        tier = PriceTier.objects.filter(pk=tier_id).first()
+        if tier is None:
+            return not_found()
+        data = TierInput(data=request.data, partial=True)
+        data.is_valid(raise_exception=True)
+        result, error = guarded(
+            lambda: services.change_tier_price(
+                cast(User, request.user), tier, data.validated_data["amount_minor"]
+            ),
+            (CatalogError,),
+        )
+        return error or Response(_tier(cast(PriceTier, result), TenantSettings.load()))
+
+
+class PriceTemplateView(APIView):
+    """The tiers that new events start from."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(responses=serializers.ListField())
+    def get(self, request: Request) -> Response:
+        """List the templates."""
+        settings = TenantSettings.load()
+        return Response([_tier(t, settings) for t in PriceTier.objects.filter(event__isnull=True)])
+
+    @extend_schema(request=TierInput, responses={201: serializers.DictField()})
+    def post(self, request: Request) -> Response:
+        """Add a template tier."""
+        data = TierInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        tier, error = guarded(
+            lambda: services.add_tier(
+                cast(User, request.user),
+                None,
+                data.validated_data["name"],
+                data.validated_data["amount_minor"],
+            ),
+            (CatalogError,),
+        )
+        return error or Response(_tier(cast(PriceTier, tier), TenantSettings.load()), status=201)
+
+
+class SectionPriceInput(serializers.Serializer[Any]):
+    """Which tier each section of a layout uses."""
+
+    layout = serializers.PrimaryKeyRelatedField(queryset=Layout.objects.all())
+    assignments = serializers.DictField(child=serializers.UUIDField())
+
+
+class SectionPriceView(APIView):
+    """Assign sections of a layout to the event's tiers."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(request=SectionPriceInput, responses=serializers.DictField())
+    def put(self, request: Request, event_id: str) -> Response:
+        """Save the assignments."""
+        event = Event.objects.filter(pk=event_id).first()
+        if event is None:
+            return not_found()
+        data = SectionPriceInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        tiers = {str(t.pk): t for t in event.tiers.all()}
+        unknown = [
+            v for v in map(str, data.validated_data["assignments"].values()) if v not in tiers
+        ]
+        if unknown:
+            return Response(
+                {"detail": "A section can only use the event's own prices."}, status=400
+            )
+        _, error = guarded(
+            lambda: services.assign_sections(
+                cast(User, request.user),
+                event,
+                data.validated_data["layout"],
+                {k: tiers[str(v)] for k, v in data.validated_data["assignments"].items()},
+            ),
+            (CatalogError,),
+        )
+        return error or Response(event_data(event, True))
+
+
+class OccurrenceInput(serializers.Serializer[Any]):
+    """A date and time."""
+
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    layout = serializers.PrimaryKeyRelatedField(queryset=Layout.objects.all(), required=False)
+    public_sales_open_at = serializers.DateTimeField(required=False)
+    sales_close_at = serializers.DateTimeField(required=False)
+    staff_sales_open_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class OccurrenceCreateView(APIView):
+    """Add one date and time to an event."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(request=OccurrenceInput, responses={201: serializers.DictField()})
+    def post(self, request: Request, event_id: str) -> Response:
+        """Create a draft."""
+        event = Event.objects.filter(pk=event_id).first()
+        if event is None:
+            return not_found()
+        data = OccurrenceInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = dict(data.validated_data)
+        occurrence, error = guarded(
+            lambda: services.create_occurrence(
+                cast(User, request.user), event, v.pop("starts_at"), v.pop("ends_at"), **v
+            ),
+            (CatalogError,),
+        )
+        return error or Response(occurrence_data(cast(Occurrence, occurrence), True), status=201)
+
+
+class BulkInput(serializers.Serializer[Any]):
+    """Several drafts at once: every day at every start time."""
+
+    days = serializers.ListField(child=serializers.DateField(), min_length=1, max_length=366)
+    start_times = serializers.ListField(child=serializers.TimeField(), min_length=1, max_length=24)
+    duration_minutes = serializers.IntegerField(min_value=1, max_value=1440)
+    layout = serializers.PrimaryKeyRelatedField(queryset=Layout.objects.all(), required=False)
+
+
+class BulkScheduleView(APIView):
+    """Create drafts in bulk."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(request=BulkInput, responses={201: serializers.DictField()})
+    def post(self, request: Request, event_id: str) -> Response:
+        """Create the drafts."""
+        event = Event.objects.filter(pk=event_id).first()
+        if event is None:
+            return not_found()
+        data = BulkInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        v = data.validated_data
+        made, error = guarded(
+            lambda: services.bulk_schedule(
+                cast(User, request.user),
+                event,
+                v["days"],
+                cast(list[time], v["start_times"]),
+                v["duration_minutes"],
+                v.get("layout"),
+            ),
+            (CatalogError,),
+        )
+        return error or Response({"created": len(cast(list[Occurrence], made))}, status=201)
+
+
+class OccurrenceChangeInput(serializers.Serializer[Any]):
+    """A new time for a date."""
+
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+
+
+class OccurrenceDetailView(APIView):
+    """Change or delete one date."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(request=OccurrenceChangeInput, responses=serializers.DictField())
+    def patch(self, request: Request, occurrence_id: str) -> Response:
+        """Move the date. It keeps its ID."""
+        occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
+        if occurrence is None:
+            return not_found()
+        data = OccurrenceChangeInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        result, error = guarded(
+            lambda: services.reschedule_occurrence(
+                occurrence,
+                cast(datetime, data.validated_data["starts_at"]),
+                cast(datetime, data.validated_data["ends_at"]),
+                cast(User, request.user),
+            ),
+            (CatalogError,),
+        )
+        return error or Response(occurrence_data(cast(Occurrence, result), True))
+
+    @extend_schema(responses={204: None})
+    def delete(self, request: Request, occurrence_id: str) -> Response:
+        """Delete a draft."""
+        occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
+        if occurrence is None:
+            return not_found()
+        _, error = guarded(
+            lambda: services.delete_occurrence(occurrence, cast(User, request.user)),
+            (CatalogError,),
+        )
+        return error or Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class _OccurrenceAction(APIView):
+    """Shared handling for publish, unpublish, pause and resume."""
+
+    permission_classes = [has_action("event.manage")]
+
+    def run(self, occurrence: Occurrence, user: User) -> Occurrence:
+        """Do the action. Overridden by each view."""
+        raise NotImplementedError  # pragma: no cover - each view supplies its own
+
+    @extend_schema(request=None, responses=serializers.DictField())
+    def post(self, request: Request, occurrence_id: str) -> Response:
+        """Find the date and run the action."""
+        occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
+        if occurrence is None:
+            return not_found()
+        result, error = guarded(
+            lambda: self.run(occurrence, cast(User, request.user)), (CatalogError,)
+        )
+        return error or Response(occurrence_data(cast(Occurrence, result), True))
+
+
+class PublishView(_OccurrenceAction):
+    """Publish a date."""
+
+    def run(self, occurrence: Occurrence, user: User) -> Occurrence:
+        """Publish it."""
+        return services.publish_occurrence(occurrence, user)
+
+
+class UnpublishView(_OccurrenceAction):
+    """Return a date to draft."""
+
+    def run(self, occurrence: Occurrence, user: User) -> Occurrence:
+        """Unpublish it."""
+        return services.unpublish_occurrence(occurrence, user)
+
+
+class PauseView(_OccurrenceAction):
+    """Pause sales."""
+
+    def run(self, occurrence: Occurrence, user: User) -> Occurrence:
+        """Pause it."""
+        return services.set_paused(occurrence, True, user)
+
+
+class ResumeView(_OccurrenceAction):
+    """Resume sales."""
+
+    def run(self, occurrence: Occurrence, user: User) -> Occurrence:
+        """Resume it."""
+        return services.set_paused(occurrence, False, user)

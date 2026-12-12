@@ -64,6 +64,11 @@ class TenantSettings(BaseModel):
         max_length=64, default="Asia/Colombo", validators=[validate_time_zone]
     )
 
+    support_email = models.EmailField(blank=True)
+    terms_text = models.TextField(blank=True)
+    # Until go-live the site shows "coming soon" and payments stay in test mode.
+    went_live_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         verbose_name_plural = "tenant settings"
         constraints = [
