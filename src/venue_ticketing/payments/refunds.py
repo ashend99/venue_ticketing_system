@@ -194,6 +194,13 @@ def process_refund(refund_id: UUID) -> str:
             return BUSY
         if refund.status in _PAID_OUT:
             return refund.status
+        if refund.payment.method != Payment.PROVIDER:
+            # Paid at the desk in cash or on a card machine: the provider cannot return it. Staff
+            # hand the money back and mark the refund done by hand.
+            refund.status = Refund.NEEDS_STAFF
+            refund.last_error = "Paid at the desk. Hand the money back, then mark it done."
+            refund.save(update_fields=["status", "last_error", "updated_at"])
+            return refund.status
         refund.attempts += 1
         try:
             refund.provider_reference = get_provider().refund(

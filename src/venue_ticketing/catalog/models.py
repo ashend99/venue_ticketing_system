@@ -199,6 +199,8 @@ class OccurrenceSeat(BaseModel):
     hold_id = models.UUIDField(null=True, blank=True, db_index=True)
     held_until = models.DateTimeField(null=True, blank=True)
     order_item_id = models.UUIDField(null=True, blank=True)
+    # Which staff reservation keeps this seat (status "reserved"). A plain ID, like the others.
+    reservation_id = models.UUIDField(null=True, blank=True, db_index=True)
 
     class Meta:
         constraints = [
@@ -255,5 +257,76 @@ class Postponement(BaseModel):
         constraints = [
             models.CheckConstraint(
                 condition=Q(refund_percent__lte=100), name="refund_percent_at_most_100"
+            )
+        ]
+
+
+class Reservation(BaseModel):
+    """Seats kept for a named person (a VIP, sponsor, press or a group) until an end date.
+
+    It can be made before an occurrence is published: the seats are then saved here and created as
+    reserved at publish. It ends as paid tickets, free tickets, or released, and it never outlasts
+    the occurrence's sales closing time.
+    """
+
+    ACTIVE = "active"
+    CONVERTED = "converted"
+    RELEASED = "released"
+    EXPIRED = "expired"
+    STATUSES = [
+        (ACTIVE, "Active"),
+        (CONVERTED, "Converted to tickets"),
+        (RELEASED, "Released"),
+        (EXPIRED, "Ran out"),
+    ]
+
+    occurrence = models.ForeignKey(
+        Occurrence, on_delete=models.PROTECT, related_name="reservations"
+    )
+    holder_name = models.CharField(max_length=200)
+    note = models.CharField(max_length=300, blank=True)
+    ends_at = models.DateTimeField()
+    status = models.CharField(max_length=10, choices=STATUSES, default=ACTIVE, db_index=True)
+    # Set once the 24-hour warning email went out, so it is sent only once.
+    warned_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        """Show the reservation as its holder.
+
+        Returns:
+            The holder's name and the showing.
+        """
+        return f"{self.holder_name} ({self.occurrence})"
+
+
+class ReservationSeat(BaseModel):
+    """One seat of a reservation. Active until it is converted, released or runs out."""
+
+    CONVERTED = "converted"
+    RELEASED = "released"
+    EXPIRED = "expired"
+    OUTCOMES = [(CONVERTED, "Converted"), (RELEASED, "Released"), (EXPIRED, "Ran out")]
+
+    reservation = models.ForeignKey(Reservation, on_delete=models.CASCADE, related_name="seats")
+    occurrence = models.ForeignKey(Occurrence, on_delete=models.PROTECT, related_name="+")
+    seat = models.ForeignKey(Seat, on_delete=models.PROTECT, related_name="+")
+    seat_key = models.CharField(max_length=64)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=10, choices=OUTCOMES, blank=True)
+
+    class Meta:
+        constraints = [
+            # Two staff can never reserve one seat: the database refuses the second.
+            models.UniqueConstraint(
+                fields=["occurrence", "seat"],
+                condition=Q(ended_at__isnull=True),
+                name="one_active_reservation_per_seat",
             )
         ]

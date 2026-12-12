@@ -3,9 +3,12 @@ import type { ComponentType } from 'react'
 
 import { useAuth } from './AuthContext'
 import ApprovalsScreen from './screens/ApprovalsScreen'
+import BoxOfficeScreen from './screens/BoxOfficeScreen'
 import EventsScreen from './screens/EventsScreen'
 import LayoutsScreen from './screens/LayoutsScreen'
 import OrdersScreen from './screens/OrdersScreen'
+import PrintedTicketsScreen from './screens/PrintedTicketsScreen'
+import ReservationsScreen from './screens/ReservationsScreen'
 import SetupScreen from './screens/SetupScreen'
 import StaffScreen from './screens/StaffScreen'
 
@@ -22,6 +25,19 @@ const MENU: MenuItem[] = [
   { key: 'events', label: 'Events', needs: ['event.manage'], screen: EventsScreen },
   { key: 'layouts', label: 'Layouts', needs: ['layout.manage'], screen: LayoutsScreen },
   { key: 'orders', label: 'Orders', needs: ['order.view'], screen: OrdersScreen },
+  { key: 'box', label: 'Box office', needs: ['order.sell_desk'], screen: BoxOfficeScreen },
+  {
+    key: 'reservations',
+    label: 'Reservations',
+    needs: ['reservation.create', 'reservation.convert', 'reservation.release'],
+    screen: ReservationsScreen,
+  },
+  {
+    key: 'printed',
+    label: 'Printed tickets',
+    needs: ['order.sell_desk'],
+    screen: PrintedTicketsScreen,
+  },
   { key: 'approvals', label: 'Approvals', screen: ApprovalsScreen },
   {
     key: 'staff',

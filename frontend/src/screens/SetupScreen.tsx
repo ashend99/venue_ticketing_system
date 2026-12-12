@@ -18,6 +18,9 @@ export default function SetupScreen() {
       support_email: String(next.settings.support_email ?? ''),
       terms_text: String(next.settings.terms_text ?? ''),
       time_zone: String(next.settings.time_zone ?? ''),
+      staff_hold_minutes: String(next.settings.staff_hold_minutes ?? '15'),
+      staff_hold_max_seats: String(next.settings.staff_hold_max_seats ?? '50'),
+      ticket_paper_size: String(next.settings.ticket_paper_size ?? 'a4'),
     })
   }, [])
   const fail = (caught: unknown) =>
@@ -88,6 +91,19 @@ export default function SetupScreen() {
             {field('support_email', 'Support email')}
             {field('time_zone', 'Time zone')}
             {field('terms_text', 'Terms and refund conditions', true)}
+            {field('staff_hold_minutes', 'Minutes staff can hold seats')}
+            {field('staff_hold_max_seats', 'Most seats a staff hold can have')}
+            <label>
+              Printed ticket size
+              <select
+                value={form.ticket_paper_size ?? 'a4'}
+                onChange={(e) => setForm({ ...form, ticket_paper_size: e.target.value })}
+              >
+                <option value="a4">A4</option>
+                <option value="a5">A5</option>
+                <option value="roll">Narrow roll</option>
+              </select>
+            </label>
             <button type="submit">Save</button>
           </form>
 

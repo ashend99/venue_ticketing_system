@@ -194,8 +194,17 @@ def staff_order_data(order: Order) -> dict[str, Any]:
     return {
         **order_data(order),
         "marketing_consent": order.marketing_consent,
-        "contact_name": order.contact.name,
+        "contact_name": order.holder_name or (order.contact.name if order.contact else ""),
         "paid_at": order.paid_at,
+        "channel": order.channel,
+        "reason": order.reason,
+        "sold_by": order.created_by.email if order.created_by else "",
+        "print_counts": {
+            t.seat_key: t.print_count
+            for item in order.items.all()
+            for t in item.tickets.all()
+            if t.status == "valid"
+        },
         "seat_changes": [change_data(c) for c in order.seat_changes.order_by("-created_at")],
         "refunds": [refund_data(r) for r in order.refunds.order_by("created_at")],
         "refundable_minor": refunds.refundable_left(order.pk),
@@ -229,7 +238,7 @@ class OrderListView(StaffView):
                 {
                     "id": str(o.pk),
                     "reference": o.reference,
-                    "email": o.contact.email,
+                    "email": o.contact.email if o.contact else "",
                     "status": o.status,
                     "total_display": tenant.format_amount(o.total_minor),
                     "event": o.occurrence.event.name,
@@ -283,6 +292,12 @@ class ResendAdminView(StaffView):
             if order.status != Order.PAID:
                 raise BookingError(
                     "order_not_paid", "Tickets are sent once the order is paid.", status=409
+                )
+            if order.contact is None:
+                raise BookingError(
+                    "no_email",
+                    "This order has no email. Print the tickets or add an email first.",
+                    status=409,
                 )
             record(user, "order.resent", f"Resent the tickets of order {order.reference}", order)
         emails.send_confirmation(order)
@@ -406,6 +421,8 @@ def _send_link(order: Order, change: SeatChange) -> dict[str, str]:
         with transaction.atomic():
             corrections.expire_change(change.pk)
         return {"status": "payment_unavailable"}
+    if order.contact is None:
+        return {"status": "link_only", "url": url}  # no email: staff hand the link over
     send_mail(
         subject=f"Pay the difference for your new seat, order {order.reference}",
         message=f"Pay here to complete your seat change: {url}",

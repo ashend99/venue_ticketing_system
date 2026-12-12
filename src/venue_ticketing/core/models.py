@@ -122,6 +122,12 @@ class TenantSettings(BaseModel):
     )
     # How long a payment link keeps the new seat for the buyer.
     seat_change_hold_minutes = models.PositiveIntegerField(default=30)
+    # Desk and phone sales: a staff hold belongs to the staff member, and has its own limits.
+    staff_hold_minutes = models.PositiveIntegerField(default=15)
+    staff_hold_max_seats = models.PositiveIntegerField(default=50)
+    # The paper size for printed tickets.
+    PAPER_SIZES = [("a4", "A4"), ("a5", "A5"), ("roll", "Narrow roll")]
+    ticket_paper_size = models.CharField(max_length=4, choices=PAPER_SIZES, default="a4")
     # Buyers may cancel on the site only when this is on (off by default). The windows are
     # copied onto each order when it is made. Example:
     # [{"hours_before": 72, "percent": 100}, {"hours_before": 24, "percent": 50}]

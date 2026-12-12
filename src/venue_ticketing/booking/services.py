@@ -15,6 +15,7 @@ from uuid import UUID
 from django.db import connection, transaction
 from django.db.models import Q
 
+from venue_ticketing.accounts.models import User
 from venue_ticketing.catalog.models import Occurrence, OccurrenceSeat
 from venue_ticketing.catalog.services import db_now, sale_status
 from venue_ticketing.core.models import TenantSettings
@@ -155,15 +156,24 @@ def _release_locked(hold: Hold) -> None:
 
 @transaction.atomic
 def create_hold(
-    guest_id: UUID, occurrence_id: UUID, seat_keys: list[str], now: datetime | None = None
+    guest_id: UUID,
+    occurrence_id: UUID,
+    seat_keys: list[str],
+    now: datetime | None = None,
+    *,
+    staff: bool = False,
 ) -> Hold:
     """Hold seats for a guest: all or nothing, and a new hold replaces the guest's old one.
 
+    A staff hold (desk or phone sale) uses the staff limits and may start when staff sales open,
+    which can be before the public opening time.
+
     Args:
-        guest_id: ID from the buyer's anonymous guest cookie.
+        guest_id: ID from the buyer's anonymous guest cookie, or the staff member's ID.
         occurrence_id: Primary key of the showing (occurrence).
         seat_keys: Keys of the seats concerned (for example "A1").
         now: Current time; passed in by tests, otherwise read from the database clock.
+        staff: True for a desk or phone sale, which uses the staff limits and opening time.
 
     Returns:
         The new active hold.
@@ -175,12 +185,11 @@ def create_hold(
         raise BookingError("no_seats", "Choose at least one seat.")
     if len(set(seat_keys)) != len(seat_keys):
         raise BookingError("duplicate_seats", "A seat was chosen twice.")
-    if len(seat_keys) > settings.max_seats_per_hold:
-        raise BookingError(
-            "too_many_seats", f"You can hold at most {settings.max_seats_per_hold} seats at once."
-        )
+    most = settings.staff_hold_max_seats if staff else settings.max_seats_per_hold
+    if len(seat_keys) > most:
+        raise BookingError("too_many_seats", f"You can hold at most {most} seats at once.")
     occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
-    if occurrence is None or sale_status(occurrence, now) != "on_sale":
+    if occurrence is None or sale_status(occurrence, now, staff) != "on_sale":
         raise BookingError("event_not_on_sale", "This date is not on sale.", status=409)
 
     old = Hold.objects.select_for_update().filter(guest_id=guest_id, status=Hold.ACTIVE).first()
@@ -213,7 +222,8 @@ def create_hold(
         # Raising leaves the transaction, which rolls back the old hold's release too.
         raise BookingError("seat_unavailable", "Some seats are no longer available.", failing, 409)
 
-    expires = now + timedelta(minutes=settings.hold_minutes)
+    minutes = settings.staff_hold_minutes if staff else settings.hold_minutes
+    expires = now + timedelta(minutes=minutes)
     # Holds that lapsed on these seats are marked expired in the same transaction.
     lapsed = {by_key[k].hold_id for k in seat_keys if by_key[k].hold_id is not None}
     Hold.objects.filter(pk__in=lapsed, status=Hold.ACTIVE).update(status=Hold.EXPIRED)
@@ -283,22 +293,31 @@ def _new_reference() -> str:
 def create_order(
     guest_id: UUID,
     hold_id: UUID,
-    email: str,
+    email: str | None,
     name: str,
     terms_accepted: bool,
     marketing_consent: bool = False,
     now: datetime | None = None,
+    *,
+    staff: User | None = None,
+    channel: str = Order.WEBSITE,
+    reason: str = "",
 ) -> tuple[Order, str]:
     """Turn a hold into an order. No outside calls. Returns the order and its link token.
 
+    A staff sale needs no terms box and may have no email (printed tickets only).
+
     Args:
-        guest_id: ID from the buyer's anonymous guest cookie.
+        guest_id: ID from the buyer's anonymous guest cookie, or the staff hold's owner.
         hold_id: Primary key of the hold.
-        email: Buyer's email address.
+        email: Buyer's email address; empty or None for a desk sale without one.
         name: Buyer's name, may be empty.
-        terms_accepted: Whether the buyer ticked the terms box.
+        terms_accepted: Whether the buyer ticked the terms box (ignored for staff sales).
         marketing_consent: Whether the buyer agreed to marketing email.
         now: Current time; passed in by tests, otherwise read from the database clock.
+        staff: The staff user making a desk, phone, reservation or free sale; None online.
+        channel: Where the order came from (website, desk, phone, reservation or free).
+        reason: Why, for free tickets and changed prices.
 
     Returns:
         The new order and its plain access token (only its hash is stored).
@@ -306,7 +325,7 @@ def create_order(
     _set_lock_timeout()
     now = now or db_now()
     settings = TenantSettings.load()
-    if not terms_accepted:
+    if staff is None and not terms_accepted:
         raise BookingError("terms_required", "Please accept the terms to continue.")
     hold = (
         Hold.objects.select_for_update()
@@ -320,7 +339,7 @@ def create_order(
         raise BookingError(
             "hold_expired", "Your seats were released. Please choose again.", status=409
         )
-    if sale_status(hold.occurrence, now) != "on_sale":
+    if sale_status(hold.occurrence, now, staff is not None) != "on_sale":
         raise BookingError("event_not_on_sale", "This date is not on sale.", status=409)
 
     hold_items = list(hold.items.select_related("occurrence_seat__seat"))
@@ -341,11 +360,13 @@ def create_order(
     if failing:
         raise BookingError("seat_unavailable", "Some seats can no longer be sold.", failing, 409)
 
-    address = email.strip().lower()
-    contact, _ = Contact.objects.get_or_create(email=address)
-    if name.strip() and contact.name != name.strip():
-        contact.name = name.strip()
-        contact.save(update_fields=["name", "updated_at"])
+    address = (email or "").strip().lower()
+    contact = None
+    if address:
+        contact, _ = Contact.objects.get_or_create(email=address)
+        if name.strip() and contact.name != name.strip():
+            contact.name = name.strip()
+            contact.save(update_fields=["name", "updated_at"])
 
     token = secrets.token_urlsafe(32)
     # The hold is extended once, to cover the payment window.
@@ -354,6 +375,10 @@ def create_order(
         reference=_new_reference(),
         occurrence=hold.occurrence,
         contact=contact,
+        holder_name=name.strip(),
+        channel=channel,
+        created_by=staff,
+        reason=reason,
         guest_id=guest_id,
         hold=hold,
         currency_code=settings.currency_code,
@@ -364,7 +389,9 @@ def create_order(
         expires_at=expires,
         # The cancellation rules in force today stay with this order for good.
         cancellation_rules=(
-            settings.site_cancellation_rules if settings.site_cancellation_enabled else None
+            settings.site_cancellation_rules
+            if staff is None and settings.site_cancellation_enabled
+            else None
         ),
     )
     OrderItem.objects.bulk_create(

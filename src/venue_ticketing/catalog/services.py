@@ -22,6 +22,7 @@ from .models import (
     OccurrencePrice,
     OccurrenceSeat,
     PriceTier,
+    ReservationSeat,
     SectionTier,
 )
 
@@ -409,6 +410,11 @@ def publish_occurrence(
         for st in SectionTier.objects.filter(event=occurrence.event).select_related("tier")
     }
     overrides = {o.tier_id: o.amount_minor for o in occurrence.price_overrides.all()}
+    # Seats reserved while this was a draft are created already reserved, in this transaction.
+    kept = {
+        row.seat_id: row.reservation_id
+        for row in ReservationSeat.objects.filter(occurrence=occurrence, ended_at__isnull=True)
+    }
     OccurrenceSeat.objects.bulk_create(
         [
             OccurrenceSeat(
@@ -418,6 +424,8 @@ def publish_occurrence(
                 price_minor=overrides.get(
                     tiers[seat.section_id].pk, tiers[seat.section_id].amount_minor
                 ),
+                status=OccurrenceSeat.RESERVED if seat.pk in kept else OccurrenceSeat.AVAILABLE,
+                reservation_id=kept.get(seat.pk),
             )
             for seat in occurrence.layout.seats.all()
         ]
@@ -565,6 +573,46 @@ def set_price_override(
             occurrence=occurrence, tier=tier, defaults={"amount_minor": amount_minor}
         )
     record(user, "occurrence.price_override", f"Price override on {occurrence}", occurrence)
+
+
+@transaction.atomic
+def set_staff_sales_open(
+    user: User | None, occurrence: Occurrence, open_at: datetime | None
+) -> Occurrence:
+    """Let staff sell before the public can: set (or clear) the earlier staff opening time.
+
+    The caller checks the permission and spends the manager's approval. One approval opens it for
+    this showing; later desk and phone sales are instant.
+
+    Args:
+        user: The staff user making the change (recorded in the audit log); None for system
+            work.
+        occurrence: The showing (occurrence) concerned.
+        open_at: When staff sales open, or None to open them with the public.
+
+    Returns:
+        The showing after the change.
+    """
+    occurrence = Occurrence.objects.select_for_update().get(pk=occurrence.pk)
+    if occurrence.status not in (Occurrence.DRAFT, Occurrence.PUBLISHED, Occurrence.PAUSED):
+        raise CatalogError("Staff sales cannot be changed on this date any more.")
+    if open_at is not None:
+        check_sales_times(
+            occurrence.starts_at,
+            occurrence.public_sales_open_at,
+            occurrence.sales_close_at,
+            open_at,
+        )
+    occurrence.staff_sales_open_at = open_at
+    occurrence.save(update_fields=["staff_sales_open_at", "updated_at"])
+    record(
+        user,
+        "occurrence.staff_sales_opened",
+        f"Staff sales of {occurrence} open at "
+        + (open_at.isoformat() if open_at else "the public time"),
+        occurrence,
+    )
+    return occurrence
 
 
 @transaction.atomic
@@ -722,8 +770,13 @@ _STATUS_CHARS = {
 }
 
 
-def availability_string(occurrence: Occurrence, now: datetime | None = None) -> str:
+def availability_string(
+    occurrence: Occurrence, now: datetime | None = None, staff: bool = False
+) -> str:
     """One character per seat in the layout's seat order: A, H, S, B, R, or O (out of service).
+
+    Buyers never see why a seat is unavailable, so a reserved seat shows as blocked (B) to them.
+    Staff see R.
 
     Character n always means the same seat, because the order is the layout's own. A hold whose time
     has run out counts as free at once, whether or not the tidy-up job has run.
@@ -731,6 +784,7 @@ def availability_string(occurrence: Occurrence, now: datetime | None = None) -> 
     Args:
         occurrence: The showing (occurrence) concerned.
         now: The current time; passed in by tests, otherwise read from the database clock.
+        staff: True for the staff view, which can tell a reserved seat from a blocked one.
 
     Returns:
         A string with one letter per seat.
@@ -751,7 +805,8 @@ def availability_string(occurrence: Occurrence, now: datetime | None = None) -> 
             chars.append("O")
         else:
             chars.append(_STATUS_CHARS[status])
-    return "".join(chars)
+    result = "".join(chars)
+    return result if staff else result.replace("R", "B")
 
 
 def availability_tag(availability: str) -> str:

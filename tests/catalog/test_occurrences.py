@@ -471,7 +471,9 @@ def test_the_availability_string_follows_seat_order() -> None:
             if status == OccurrenceSeat.HELD
             else None,
         )
-    assert services.availability_string(occurrence) == "SHABRA"
+    # Buyers never learn why a seat is unavailable: a reserved seat shows as blocked to them.
+    assert services.availability_string(occurrence) == "SHABBA"
+    assert services.availability_string(occurrence, staff=True) == "SHABRA"
 
 
 def test_a_sold_seat_stays_sold_even_if_later_marked_out_of_service() -> None:

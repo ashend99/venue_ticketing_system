@@ -37,7 +37,7 @@ def _paid_order(order_id: UUID) -> Order:
     Returns:
         The paid order, locked for update.
     """
-    order = Order.objects.select_for_update().select_related("contact").get(pk=order_id)
+    order = Order.objects.select_for_update(of=("self",)).select_related("contact").get(pk=order_id)
     if order.status != Order.PAID:
         raise BookingError("order_not_paid", "Only a paid order can be corrected.", status=409)
     return order
@@ -47,7 +47,7 @@ def _paid_order(order_id: UUID) -> Order:
 
 
 @transaction.atomic
-def correct_email(order_id: UUID, new_email: str, actor: User) -> tuple[Order, str, str]:
+def correct_email(order_id: UUID, new_email: str, actor: User) -> tuple[Order, str | None, str]:
     """Move an order to a corrected email: new codes, a new link, and the old ones stop working.
 
     Returns ``(order, old_email, new_link_token)``. The caller sends the emails after the commit.
@@ -62,7 +62,7 @@ def correct_email(order_id: UUID, new_email: str, actor: User) -> tuple[Order, s
     """
     _set_lock_timeout()
     order = _paid_order(order_id)
-    old_email = order.contact.email
+    old_email = order.contact.email if order.contact is not None else None
     address = new_email.strip().lower()
     if address == old_email:
         raise BookingError("same_email", "That is already the order's email.")

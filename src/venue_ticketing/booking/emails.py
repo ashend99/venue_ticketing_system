@@ -1,16 +1,31 @@
 """The confirmation email."""
 
+from datetime import datetime
+
 from django.conf import settings
 from django.core.mail import EmailMessage, send_mail
 from django.db import transaction
 from django.utils import timezone
 
+from venue_ticketing.catalog.models import Reservation
 from venue_ticketing.core.models import TenantSettings
 from venue_ticketing.core.timeutils import to_tenant_time
 from venue_ticketing.events.models import OutboxEvent
 from venue_ticketing.tickets.render import order_pdf
 
 from .models import Order, PostponementNotice
+
+
+def _address(order: Order) -> str | None:
+    """Where to email an order's buyer.
+
+    Args:
+        order: The order being described or acted on.
+
+    Returns:
+        The buyer's email, or None for a desk sale that took printed tickets and no email.
+    """
+    return order.contact.email if order.contact is not None else None
 
 
 def send_confirmation(order: Order, link: str | None = None) -> None:
@@ -23,6 +38,9 @@ def send_confirmation(order: Order, link: str | None = None) -> None:
         order: The order being described or acted on.
         link: Order-page link included in the email.
     """
+    to = _address(order)
+    if to is None:  # a desk sale with no email: nothing to send
+        return
     tenant = TenantSettings.load()
     starts = to_tenant_time(order.occurrence.starts_at, tenant.time_zone)
     lines = [
@@ -37,7 +55,7 @@ def send_confirmation(order: Order, link: str | None = None) -> None:
         subject=f"Your tickets for {order.occurrence.event.name}",
         body="\n".join(lines),
         from_email=settings.DEFAULT_FROM_EMAIL,
-        to=[order.contact.email],
+        to=[to],
     )
     message.attach(f"tickets-{order.reference}.pdf", order_pdf(order), "application/pdf")
     message.send()
@@ -67,7 +85,7 @@ def send_missing_confirmations() -> int:
     """
     sent = 0
     for order in Order.objects.filter(
-        status=Order.PAID, confirmation_sent_at__isnull=True
+        status=Order.PAID, confirmation_sent_at__isnull=True, contact__isnull=False
     ).select_related("contact", "occurrence__event", "occurrence__room__location"):
         with transaction.atomic():
             send_confirmation(order)
@@ -88,15 +106,17 @@ def order_link(order: Order, token: str) -> str:
     return f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}?token={token}"
 
 
-def notify_email_corrected(order: Order, old_email: str, token: str) -> None:
+def notify_email_corrected(order: Order, old_email: str | None, token: str) -> None:
     """Send the new codes and link to the corrected address, and tell the old address.
 
     Args:
         order: The order being described or acted on.
-        old_email: The email address the order had before the correction.
+        old_email: The email the order had before, or None when it had none (a desk sale).
         token: The new access token for the corrected order.
     """
     send_confirmation(order, order_link(order, token))
+    if old_email is None:
+        return  # an order that had no email has nobody to tell
     tenant = TenantSettings.load()
     send_mail(
         subject=f"Order {order.reference} was moved to a different email",
@@ -139,12 +159,15 @@ def send_code(order: Order, purpose: str, code: str) -> None:
         purpose: What the code is for: cancel or postponement_refund.
         code: The six-digit code to email.
     """
+    to = _address(order)
+    if to is None:  # a desk sale with no email: nothing to send
+        return
     what = "cancel your order" if purpose == "cancel" else "take your refund"
     send_mail(
         subject=f"Your code for order {order.reference}",
         message=f"Enter this code to {what}: {code}\nIt works once and runs out soon.",
         from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[order.contact.email],
+        recipient_list=[to],
     )
 
 
@@ -154,6 +177,9 @@ def notify_cancelled(order: Order) -> None:
     Args:
         order: The order being described or acted on.
     """
+    to = _address(order)
+    if to is None:  # a desk sale with no email: nothing to send
+        return
     send_mail(
         subject=f"Your order {order.reference} was cancelled",
         message=(
@@ -161,7 +187,7 @@ def notify_cancelled(order: Order) -> None:
             "were cancelled and no longer work."
         ),
         from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[order.contact.email],
+        recipient_list=[to],
     )
 
 
@@ -171,6 +197,9 @@ def notify_showing_cancelled(order: Order) -> None:
     Args:
         order: The order being described or acted on.
     """
+    to = _address(order)
+    if to is None:  # a desk sale with no email: nothing to send
+        return
     tenant = TenantSettings.load()
     send_mail(
         subject=f"{order.occurrence.event.name} was cancelled",
@@ -180,7 +209,7 @@ def notify_showing_cancelled(order: Order) -> None:
             "about your refund."
         ),
         from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[order.contact.email],
+        recipient_list=[to],
     )
 
 
@@ -191,6 +220,9 @@ def notify_refunded(order: Order, amount_minor: int) -> None:
         order: The order being described or acted on.
         amount_minor: Amount going back, in minor units.
     """
+    to = _address(order)
+    if to is None:  # a desk sale with no email: nothing to send
+        return
     tenant = TenantSettings.load()
     send_mail(
         subject=f"Refund for order {order.reference}",
@@ -199,7 +231,7 @@ def notify_refunded(order: Order, amount_minor: int) -> None:
             "It can take a few days to show on your statement."
         ),
         from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[order.contact.email],
+        recipient_list=[to],
     )
 
 
@@ -209,9 +241,12 @@ def notify_postponed(notice: PostponementNotice) -> None:
     Args:
         notice: The postponement notice (one order, one kind) to send.
     """
+    order = notice.order
+    to = _address(order)
+    if to is None:  # a desk sale with no email: nothing to send
+        return
     tenant = TenantSettings.load()
     plan = notice.postponement
-    order = notice.order
     name = plan.occurrence.event.name
     lines = [f"Order {order.reference}: {name} was postponed."]
     if plan.new_starts_at:
@@ -236,5 +271,79 @@ def notify_postponed(notice: PostponementNotice) -> None:
         subject=f"{name} was postponed",
         message="\n".join(lines),
         from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[order.contact.email],
+        recipient_list=[to],
+    )
+
+
+def _staff_address(reservation: Reservation) -> str | None:
+    """Where to tell staff about a reservation: the person who made it.
+
+    Args:
+        reservation: The reservation concerned.
+
+    Returns:
+        Their email, or None when that account no longer exists.
+    """
+    return reservation.created_by.email if reservation.created_by is not None else None
+
+
+def notify_reservation_ending(reservation: Reservation, ends_at: datetime) -> None:
+    """Warn staff, about 24 hours ahead, that a reservation is about to be released.
+
+    Args:
+        reservation: The reservation that is about to end.
+        ends_at: When its seats go back on sale.
+    """
+    to = _staff_address(reservation)
+    if to is None:
+        return
+    tenant = TenantSettings.load()
+    ends = to_tenant_time(ends_at, tenant.time_zone)
+    send_mail(
+        subject=f"Reservation for {reservation.holder_name} ends soon",
+        message=(
+            f"The seats kept for {reservation.holder_name} for "
+            f"{reservation.occurrence.event.name} will go back on sale at {ends:%d %b %Y, %H:%M}. "
+            "Convert or release them before then if you need to."
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[to],
+    )
+
+
+def notify_reservation_ended(reservation: Reservation) -> None:
+    """Tell staff that a reservation ran out and its seats went back on sale.
+
+    Args:
+        reservation: The reservation that ended.
+    """
+    to = _staff_address(reservation)
+    if to is None:
+        return
+    send_mail(
+        subject=f"Reservation for {reservation.holder_name} was released",
+        message=(
+            f"The seats kept for {reservation.holder_name} for "
+            f"{reservation.occurrence.event.name} ran out and are on sale again."
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[to],
+    )
+
+
+def send_payment_link(order: Order, url: str) -> None:
+    """Email the payment link of a desk or phone sale to the buyer.
+
+    Args:
+        order: The unpaid order.
+        url: The provider's checkout page address.
+    """
+    to = _address(order)
+    if to is None:  # staff hand the link over in person when there is no email
+        return
+    send_mail(
+        subject=f"Pay for your tickets, order {order.reference}",
+        message=f"Pay here to get your tickets: {url}",
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[to],
     )

@@ -140,7 +140,7 @@ def resolve_order(request: Request, order_id: UUID) -> Order:
     if guest is not None and order.guest_id == guest:
         return order
     email = list_session_email(request)
-    if email is not None and email == order.contact.email:
+    if email is not None and order.contact is not None and email == order.contact.email:
         return order
     token = _token_from(request)
     if token and hmac.compare_digest(hash_token(token), order.link_token_hash):

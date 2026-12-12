@@ -87,7 +87,30 @@ class Order(BaseModel):
     # A short code that can be read out over the phone.
     reference = models.CharField(max_length=10, unique=True)
     occurrence = models.ForeignKey(Occurrence, on_delete=models.PROTECT, related_name="orders")
-    contact = models.ForeignKey(Contact, on_delete=models.PROTECT, related_name="orders")
+    # Empty for a desk sale where the buyer gave no email and took printed tickets.
+    contact = models.ForeignKey(
+        Contact, null=True, blank=True, on_delete=models.PROTECT, related_name="orders"
+    )
+    # The name on the order. Needed when there is no contact, and for free tickets.
+    holder_name = models.CharField(max_length=200, blank=True)
+    # Where the order came from, and (for staff sales) who made it and why.
+    WEBSITE = "website"
+    DESK = "desk"
+    PHONE = "phone"
+    RESERVATION = "reservation"
+    FREE = "free"
+    CHANNELS = [
+        (WEBSITE, "Website"),
+        (DESK, "Desk"),
+        (PHONE, "Phone"),
+        (RESERVATION, "Converted reservation"),
+        (FREE, "Free tickets"),
+    ]
+    channel = models.CharField(max_length=12, choices=CHANNELS, default=WEBSITE, db_index=True)
+    created_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    reason = models.CharField(max_length=300, blank=True)
     guest_id = models.UUIDField(null=True, blank=True, db_index=True)
     hold = models.ForeignKey(
         Hold, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"

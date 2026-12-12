@@ -22,7 +22,7 @@ from venue_ticketing.events.services import emit
 from venue_ticketing.payments import refunds
 from venue_ticketing.payments.models import Refund
 
-from . import cancellation, emails, services
+from . import cancellation, emails, reservations, services
 from .models import Hold, Order, OrderItem, PostponementNotice
 from .services import BookingError
 
@@ -33,11 +33,12 @@ _SEND_ERRORS = (OSError, smtplib.SMTPException)
 
 
 def _stop_sales(occurrence: Occurrence) -> None:
-    """Release open holds and unpaid orders. The caller holds the occurrence's lock.
+    """Release open holds, unpaid orders and reservations. The caller holds the occurrence's lock.
 
     Args:
         occurrence: The showing (occurrence) concerned.
     """
+    reservations.release_for_occurrence(occurrence, db_now())
     for hold in Hold.objects.select_for_update().filter(occurrence=occurrence, status=Hold.ACTIVE):
         services._release_locked(hold)
     for order in Order.objects.select_for_update().filter(
@@ -558,8 +559,8 @@ def call_list(occurrence_id: UUID) -> list[dict[str, Any]]:
         {
             "order_id": str(n.order_id),
             "reference": n.order.reference,
-            "email": n.order.contact.email,
-            "name": n.order.contact.name,
+            "email": n.order.contact.email if n.order.contact else "",
+            "name": n.order.holder_name or (n.order.contact.name if n.order.contact else ""),
             "failed_at": n.failed_at,
             "kind": n.kind,
         }

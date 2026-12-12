@@ -61,3 +61,30 @@ td {
 [role='alert'] {
   color: #a4262c;
 }
+.printed-ticket {
+  border: 1px solid #333;
+  padding: 12px;
+  margin: 8px 0;
+  break-inside: avoid;
+}
+.printed-ticket img {
+  width: 140px;
+  height: 140px;
+}
+.print-roll .printed-ticket {
+  width: 70mm;
+  border: none;
+  border-bottom: 1px dashed #333;
+}
+@media print {
+  .no-print,
+  .shell nav {
+    display: none;
+  }
+  .content {
+    padding: 0;
+  }
+  .printed-ticket {
+    border: 1px solid #000;
+  }
+}

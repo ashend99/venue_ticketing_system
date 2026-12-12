@@ -115,6 +115,7 @@ def postponement_offer(order: Order, now: datetime | None = None) -> dict[str, A
     plan = order.occurrence.postponements.first()
     if (
         plan is None
+        or order.contact_id is None
         or plan.option != Postponement.KEEP_REFUND
         or plan.refund_until is None
         or now > plan.refund_until

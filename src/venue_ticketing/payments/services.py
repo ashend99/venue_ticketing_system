@@ -7,6 +7,7 @@ from uuid import UUID
 from django.conf import settings
 from django.db import IntegrityError, transaction
 
+from venue_ticketing.accounts.models import User
 from venue_ticketing.booking import corrections, emails, services as booking
 from venue_ticketing.booking.models import Order, SeatChange
 from venue_ticketing.catalog.services import db_now
@@ -66,6 +67,37 @@ def start_checkout(order_id: UUID, return_url: str, now: datetime | None = None)
             currency_code=locked.currency_code,
         )
     return session.url
+
+
+def record_desk_payment(order: Order, method: str, reference: str, staff: User) -> Payment:
+    """Record cash or a card machine payment taken by staff. It is saved once per order.
+
+    A desk payment has no provider session, so it is left out of the provider's reconciliation
+    and refunds of it go to staff to hand back by hand.
+
+    Args:
+        order: The order that was paid.
+        method: "cash" or "card_machine".
+        reference: The card machine slip number, or a cash note.
+        staff: The staff member who took the money.
+
+    Returns:
+        The payment row (the existing one if this order already had a desk payment).
+    """
+    payment, _ = Payment.objects.get_or_create(
+        session_id=f"desk-{order.pk}",
+        defaults={
+            "order": order,
+            "provider": "desk",
+            "method": method,
+            "reference": reference.strip(),
+            "staff": staff,
+            "amount_minor": order.total_minor,
+            "currency_code": order.currency_code,
+            "status": Payment.SUCCEEDED,
+        },
+    )
+    return payment
 
 
 def finalise_free_order(order_id: UUID, now: datetime | None = None) -> str:

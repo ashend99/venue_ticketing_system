@@ -24,6 +24,7 @@ def test_an_order_copies_locked_prices_and_extends_the_hold_once() -> None:
     assert len(order.reference) == 8
     assert order.link_token_hash == services.hash_token(token)
     assert token not in order.link_token_hash
+    assert order.contact is not None
     assert order.contact.email == "buyer@example.com"
     assert order.contact.name == "Bo"
     assert order.hold is not None

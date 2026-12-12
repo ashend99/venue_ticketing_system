@@ -27,6 +27,17 @@ class Payment(BaseModel):
         SeatChange, null=True, blank=True, on_delete=models.PROTECT, related_name="payments"
     )
     provider = models.CharField(max_length=30)
+    # How the money arrived. Only provider payments can be refunded through the provider and are
+    # part of its reconciliation; desk payments are cash or a card machine run by staff.
+    PROVIDER = "provider"
+    CASH = "cash"
+    CARD_MACHINE = "card_machine"
+    METHODS = [(PROVIDER, "Payment provider"), (CASH, "Cash"), (CARD_MACHINE, "Card machine")]
+    method = models.CharField(max_length=12, choices=METHODS, default=PROVIDER, db_index=True)
+    reference = models.CharField(max_length=120, blank=True)  # card machine slip or cash note
+    staff = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
     session_id = models.CharField(max_length=120, unique=True)
     amount_minor = models.PositiveIntegerField()
     currency_code = models.CharField(max_length=3)

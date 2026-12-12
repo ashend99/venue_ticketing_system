@@ -111,7 +111,13 @@ function OrderPage({ orderId, onBack }: { orderId: string; onBack: () => void })
         {order.occurrence.event} · {formatDateTime(order.occurrence.starts_at, zone)} ·{' '}
         {order.status} · {order.total_display}
       </p>
-      <p>Email: {order.email}</p>
+      <p>Email: {order.email || 'none (printed tickets)'}</p>
+      {order.channel && order.channel !== 'website' && (
+        <p>
+          Sold at the {order.channel} by {order.sold_by}
+          {order.reason ? `: ${order.reason}` : ''}
+        </p>
+      )}
       <h2>Tickets</h2>
       <ul>
         {order.tickets.map((t) => (

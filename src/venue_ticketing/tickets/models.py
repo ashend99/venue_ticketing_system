@@ -27,6 +27,9 @@ class Ticket(BaseModel):
     scheme = models.CharField(max_length=20)
     key_id = models.CharField(max_length=20)
     token = models.CharField(max_length=200, unique=True)
+    # Paper copies: how many times this ticket was printed, so a reprint is visible.
+    print_count = models.PositiveIntegerField(default=0)
+    last_printed_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self) -> str:
         """Show the ticket as seat key and status.

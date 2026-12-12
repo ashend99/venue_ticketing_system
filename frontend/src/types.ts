@@ -252,6 +252,10 @@ export interface StaffOrder {
   seat_changes: SeatChangeInfo[]
   refunds: RefundRow[]
   refundable_minor: number
+  /** Where the order came from: website, desk, phone, reservation or free. */
+  channel?: string
+  reason?: string
+  sold_by?: string
 }
 
 export interface StaffOrderItem {
@@ -290,4 +294,63 @@ export interface PostponementDetail {
   total?: number
   remaining?: number
   call_list: { order_id: string; reference: string; email: string; name: string }[]
+}
+
+/** A showing the box office can sell for or reserve on. */
+export interface BoxShowing {
+  id: string
+  event: string
+  room: string
+  location: string
+  layout_id: string
+  starts_at: string
+  sale_status: string
+  public_sales_open_at: string
+  staff_sales_open_at: string | null
+}
+
+export interface StaffSeats {
+  occurrence_id: string
+  layout_id: string
+  sale_status: string
+  availability: string
+  tag: string
+}
+
+export interface SaleResult {
+  payment: string
+  checkout_url?: string
+  order: { id: string; reference: string; total_display: string }
+}
+
+export interface ReservationRow {
+  id: string
+  occurrence_id: string
+  event: string
+  starts_at: string
+  holder_name: string
+  note: string
+  status: string
+  ends_at: string
+  seat_keys: string[]
+  created_by: string
+}
+
+export interface PrintData {
+  order_id: string
+  reference: string
+  paper_size: 'a4' | 'a5' | 'roll'
+  reprint: boolean
+  reissued: boolean
+  event: string
+  room: string
+  location: string
+  starts_at: string
+  tickets: {
+    id: string
+    seat_key: string
+    tier: string
+    price_display: string
+    print_count: number
+  }[]
 }

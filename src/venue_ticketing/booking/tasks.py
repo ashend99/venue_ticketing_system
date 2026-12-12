@@ -6,7 +6,7 @@ from celery import shared_task
 
 from venue_ticketing.catalog.models import Postponement
 
-from . import corrections, emails, services, showings
+from . import corrections, emails, reservations, services, showings
 
 
 @shared_task(name="booking.expire")
@@ -78,3 +78,13 @@ def resume_showing_jobs() -> dict[str, int]:
         for kind in ("announced", "date_set"):
             showings.send_notices(plan_id, kind)
     return {key: len(value) for key, value in work.items()}
+
+
+@shared_task(name="booking.expire_reservations")
+def expire_reservations() -> dict[str, int]:
+    """Warn about reservations ending within a day, and release the ones that ended.
+
+    Returns:
+        Counts of reservations released and warned.
+    """
+    return reservations.expire_due()

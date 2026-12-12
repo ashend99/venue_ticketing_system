@@ -413,7 +413,7 @@ def order_data(order: Order, with_tickets: bool = True) -> dict[str, Any]:
         "id": str(order.pk),
         "reference": order.reference,
         "status": order.status,
-        "email": order.contact.email,
+        "email": order.contact.email if order.contact else "",
         "total_minor": order.total_minor,
         "total_display": tenant.format_amount(order.total_minor),
         "expires_at": order.expires_at,

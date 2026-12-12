@@ -50,6 +50,7 @@ def test_correcting_the_email_voids_old_codes_and_issues_new_ones() -> None:
     order, old_email, token = corrections.correct_email(order.pk, " New@Example.com ", staff())
     assert old_email == "buyer@example.com"
     order.refresh_from_db()
+    assert order.contact is not None
     assert order.contact.email == "new@example.com"
     assert order.guest_id is None
     for code in old_codes:
