@@ -21,6 +21,9 @@ export default function SetupScreen() {
       staff_hold_minutes: String(next.settings.staff_hold_minutes ?? '15'),
       staff_hold_max_seats: String(next.settings.staff_hold_max_seats ?? '50'),
       entry_opens_minutes: String(next.settings.entry_opens_minutes ?? '120'),
+      daily_report_enabled: String(next.settings.daily_report_enabled ?? false),
+      daily_report_hour: String(next.settings.daily_report_hour ?? '8'),
+      daily_report_recipients: String(next.settings.daily_report_recipients ?? ''),
       ticket_paper_size: String(next.settings.ticket_paper_size ?? 'a4'),
     })
   }, [])
@@ -95,6 +98,18 @@ export default function SetupScreen() {
             {field('staff_hold_minutes', 'Minutes staff can hold seats')}
             {field('staff_hold_max_seats', 'Most seats a staff hold can have')}
             {field('entry_opens_minutes', 'Minutes before the start that entry opens')}
+            <label>
+              Daily report email
+              <select
+                value={form.daily_report_enabled ?? 'false'}
+                onChange={(e) => setForm({ ...form, daily_report_enabled: e.target.value })}
+              >
+                <option value="false">Off</option>
+                <option value="true">On</option>
+              </select>
+            </label>
+            {field('daily_report_hour', 'Send after this hour (0 to 23)')}
+            {field('daily_report_recipients', 'Send the daily report to', true)}
             <label>
               Printed ticket size
               <select

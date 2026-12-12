@@ -511,3 +511,28 @@ flowchart TD
     V -- no --> R4["Refused: void, or already used with first time"]
     V -- yes --> OK["Accepted: marked used, seat shown"]
 ```
+
+## Phase 8: reports (flow 10)
+
+All URLs are under `/api/v1/admin/reports/`.
+
+| Report | URL | Permission |
+|---|---|---|
+| Today, next showings, attention | `GET overview` | `report.view_sales` or `order.sell_desk` (money only with `report.view_sales`) |
+| Sales by day, showing, channel or tier | `GET sales?group=&date_from=&date_to=` | `report.view_sales` |
+| Seats filled | `GET seats` | `report.view_sales` or `order.sell_desk` |
+| Desk takings | `GET desk-takings` | `report.view_sales` |
+| Entry by 15-minute slot | `GET entry/<showing>` | `report.view_sales` or `order.sell_desk` |
+| Exports | `GET/POST exports`, `GET exports/<id>/download` | `report.export`; contacts need `report.export_contacts` |
+
+Days follow the tenant's time zone. Today is counted live from the orders. Finished days are summarised by `reports.build_summaries` (every 30 minutes, filling any missed days) and never rewritten. A refund or cancellation counts on the day it happens. `reports.send_daily_email` (every 15 minutes) sends yesterday's report once, after the hour the tenant chose.
+
+```mermaid
+flowchart TD
+    O["Orders, refunds, scans"] --> L["Live: today"]
+    O --> N["Nightly job: one summary per finished day"]
+    L --> P["Overview and Reports screens"]
+    N --> P
+    N --> E["Daily email, once per day"]
+    N --> X["CSV exports, expire after 24 hours"]
+```

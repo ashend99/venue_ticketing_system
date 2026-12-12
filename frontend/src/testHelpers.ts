@@ -14,7 +14,10 @@ export function mockApi(routes: Record<string, Handler>) {
       const body = init?.body ? JSON.parse(String(init.body)) : undefined
       calls.push({ key, body })
       const handler =
-        routes[key] ?? (key.endsWith('/auth/csrf') ? () => ({ status: 204 }) : undefined)
+        // A route without a query string answers any query (for date ranges and filters).
+        routes[key] ??
+        routes[key.split('?')[0]] ??
+        (key.endsWith('/auth/csrf') ? () => ({ status: 204 }) : undefined)
       if (!handler) throw new Error(`Unexpected request: ${key}`)
       const { status = 200, json } = handler(body)
       const text = json === undefined ? '' : JSON.stringify(json)

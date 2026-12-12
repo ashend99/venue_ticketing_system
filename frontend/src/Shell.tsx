@@ -7,7 +7,9 @@ import BoxOfficeScreen from './screens/BoxOfficeScreen'
 import EventsScreen from './screens/EventsScreen'
 import LayoutsScreen from './screens/LayoutsScreen'
 import OrdersScreen from './screens/OrdersScreen'
+import OverviewScreen from './screens/OverviewScreen'
 import PrintedTicketsScreen from './screens/PrintedTicketsScreen'
+import ReportsScreen from './screens/ReportsScreen'
 import ReservationsScreen from './screens/ReservationsScreen'
 import ScannersScreen from './screens/ScannersScreen'
 import SetupScreen from './screens/SetupScreen'
@@ -22,6 +24,12 @@ interface MenuItem {
 }
 
 const MENU: MenuItem[] = [
+  {
+    key: 'overview',
+    label: 'Overview',
+    needs: ['report.view_sales', 'order.sell_desk'],
+    screen: OverviewScreen,
+  },
   { key: 'setup', label: 'Setup', needs: ['settings.manage'], screen: SetupScreen },
   { key: 'events', label: 'Events', needs: ['event.manage'], screen: EventsScreen },
   { key: 'layouts', label: 'Layouts', needs: ['layout.manage'], screen: LayoutsScreen },
@@ -44,6 +52,12 @@ const MENU: MenuItem[] = [
     label: 'Scanners',
     needs: ['scanner.manage', 'ticket.admit_manual'],
     screen: ScannersScreen,
+  },
+  {
+    key: 'reports',
+    label: 'Reports',
+    needs: ['report.view_sales', 'report.export', 'order.sell_desk'],
+    screen: ReportsScreen,
   },
   { key: 'approvals', label: 'Approvals', screen: ApprovalsScreen },
   {

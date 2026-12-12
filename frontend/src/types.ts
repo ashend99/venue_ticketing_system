@@ -354,3 +354,46 @@ export interface PrintData {
     print_count: number
   }[]
 }
+
+export interface SalesRow {
+  key: string
+  label: string
+  tickets_sold: number
+  tickets_cancelled: number
+  tickets_net: number
+  // Money is left out for roles that may not see it.
+  income_display?: string
+  refunds_display?: string
+  net_display?: string
+}
+
+export interface SeatsRow {
+  occurrence_id: string
+  event: string
+  room: string
+  starts_at: string
+  total: number
+  sold: number
+  held: number
+  reserved: number
+  blocked: number
+  free: number
+  percent_sold: number
+}
+
+export interface OverviewInfo {
+  day: string
+  today: SalesRow
+  seats: SeatsRow[]
+  attention: { refunds: number; approvals: number }
+}
+
+export interface ExportRow {
+  id: string
+  kind: string
+  date_from: string
+  date_to: string
+  status: string
+  filename: string
+  expires_at: string | null
+}

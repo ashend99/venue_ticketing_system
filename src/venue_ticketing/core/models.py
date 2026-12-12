@@ -4,6 +4,7 @@ import uuid
 from typing import Self
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 from django.db import models
 
 from .currency import is_supported_currency
@@ -127,6 +128,13 @@ class TenantSettings(BaseModel):
     staff_hold_max_seats = models.PositiveIntegerField(default=50)
     # Entry opens this long before a showing starts, and closes when it ends.
     entry_opens_minutes = models.PositiveIntegerField(default=120)
+    # The daily report email: off until the tenant chooses recipients. Sent after this hour
+    # (tenant time) and covers the previous day.
+    daily_report_enabled = models.BooleanField(default=False)
+    daily_report_hour = models.PositiveSmallIntegerField(
+        default=8, validators=[MaxValueValidator(23)]
+    )
+    daily_report_recipients = models.TextField(blank=True)
     # The paper size for printed tickets.
     PAPER_SIZES = [("a4", "A4"), ("a5", "A5"), ("roll", "Narrow roll")]
     ticket_paper_size = models.CharField(max_length=4, choices=PAPER_SIZES, default="a4")

@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     "venue_ticketing.booking",
     "venue_ticketing.payments",
     "venue_ticketing.tickets",
+    "venue_ticketing.reports",
     "venue_ticketing.events",
     "venue_ticketing.observability",
     "venue_ticketing.health",
@@ -206,6 +207,8 @@ CELERY_BEAT_SCHEDULE.update(
         "expire-orders-and-holds": {"task": "booking.expire", "schedule": 60.0},
         "retry-refunds": {"task": "payments.retry_refunds", "schedule": 120.0},
         "expire-reservations": {"task": "booking.expire_reservations", "schedule": 300.0},
+        "build-report-summaries": {"task": "reports.build_summaries", "schedule": 1800.0},
+        "send-daily-report": {"task": "reports.send_daily_email", "schedule": 900.0},
         "resume-showing-jobs": {"task": "booking.resume_showing_jobs", "schedule": 180.0},
         "resend-missing-confirmations": {
             "task": "booking.send_missing_confirmations",
