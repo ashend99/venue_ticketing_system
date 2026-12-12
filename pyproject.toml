@@ -1,0 +1,126 @@
+[project]
+name = "venue-ticketing-system"
+version = "0.1.0"
+description = "Multi-tenant ticketing platform: backend core (Django, DRF, Celery)."
+readme = "README.md"
+# Pinned to one minor version so every machine and the pipeline run the same Python.
+requires-python = ">=3.12,<3.13"
+
+# Runtime dependencies. Ranges stop at the next minor/major release so upgrades are
+# deliberate; the exact versions that were tested are recorded in uv.lock.
+dependencies = [
+    "django>=5.2,<5.3",                    # Django 5.2 LTS: recent and stable, not the newest line
+    "djangorestframework>=3.16,<3.17",
+    "drf-spectacular>=0.28,<0.30",         # OpenAPI description, used to generate the frontend client
+    "celery>=5.5,<6.0",
+    "redis>=5.2,<7.0",                     # Celery broker and cache client
+    "psycopg[binary]>=3.2,<4.0",           # PostgreSQL driver
+    "django-environ>=0.12,<0.13",          # settings read from environment variables / .env
+    "gunicorn>=23.0,<24.0",                # production web server
+    "prometheus-client>=0.21,<1.0",        # metrics exposed for the central observability stack
+    "python-json-logger>=3.2,<4.0",        # structured JSON logs
+]
+
+[project.optional-dependencies]
+# Installed by `uv sync --all-extras` (see sourceme.sh).
+dev = [
+    "pytest>=8.3,<9.0",
+    "pytest-django>=4.9,<5.0",
+    "pytest-cov>=6.0,<7.0",
+    "factory-boy>=3.3,<4.0",
+    "ruff>=0.9,<1.0",
+    "mypy>=1.14,<2.0",
+    "django-stubs[compatible-mypy]>=5.1,<6.0",
+    "djangorestframework-stubs[compatible-mypy]>=3.15,<4.0",
+    "pre-commit>=4.0,<5.0",
+]
+
+[tool.uv]
+# This is an application, not a library, so there is no package to build or install.
+package = false
+
+# ---------------------------------------------------------------------------
+# Ruff: linting, import sorting (isort rules) and formatting in one tool.
+# ---------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+extend-exclude = ["migrations", ".uv_cache", ".uv_python", ".venv"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle errors and warnings (PEP 8)
+    "F",        # pyflakes
+    "I",        # isort: import order
+    "N",        # pep8-naming
+    "UP",       # pyupgrade: modern syntax for Python 3.12
+    "B",        # flake8-bugbear: likely bugs
+    "C4",       # comprehensions
+    "SIM",      # simplifications
+    "DJ",       # flake8-django
+    "S",        # flake8-bandit: security
+    "T20",      # no leftover print() calls
+    "DTZ",      # timezone-aware datetimes only
+    "RUF",      # ruff-specific rules
+    "D",        # docstrings are required (project standard)
+]
+ignore = [
+    "D100", "D104",   # module and package docstrings are optional
+    "D203", "D213",   # conflicting docstring style options; Google-style summary on the first line
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "D", "S105", "S106"]   # asserts, missing docstrings and fake passwords are fine in tests
+"**/migrations/**" = ["D", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["venue_ticketing"]
+combine-as-imports = true
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.format]
+quote-style = "double"
+
+# ---------------------------------------------------------------------------
+# pytest: unit tests run against a real PostgreSQL (never SQLite).
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+# The settings package is created in phase 0.1/1.1; update this line if its name changes.
+DJANGO_SETTINGS_MODULE = "venue_ticketing.settings.test"
+pythonpath = ["src"]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra --strict-markers --strict-config --reuse-db --cov=src --cov-report=term-missing:skip-covered"
+markers = [
+    "slow: slower tests, still run in the pipeline",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["src"]
+omit = ["*/migrations/*", "*/settings/*", "*/tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+# ---------------------------------------------------------------------------
+# mypy: type hints are required; strictness is raised phase by phase.
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
+no_implicit_optional = true
+disallow_untyped_defs = true
+check_untyped_defs = true
+exclude = ["migrations/"]
+
+[tool.django-stubs]
+django_settings_module = "venue_ticketing.settings.test"
