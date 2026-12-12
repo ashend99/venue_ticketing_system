@@ -68,6 +68,7 @@ _ROWS = [
     ("staff.manage", "Invite and manage staff", "Administration", False, _X, _X, _A),
     ("role.manage", "Change role permissions", "Administration", False, _X, _X, _A),
     ("settings.manage", "Change tenant settings", "Administration", False, _X, _X, _A),
+    ("audit.view", "See the audit log", "Administration", False, _X, _X, _A),
 ]
 
 ACTIONS: tuple[ActionSpec, ...] = tuple(ActionSpec(*row) for row in _ROWS)

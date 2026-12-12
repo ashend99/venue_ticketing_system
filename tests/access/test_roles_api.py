@@ -7,6 +7,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from tests.accounts.factories import make_user
+from venue_ticketing.access.catalog import ACTIONS
 from venue_ticketing.access.models import Role
 from venue_ticketing.access.services import permissions_of
 
@@ -30,7 +31,7 @@ def test_the_owner_sees_the_catalog_and_every_role() -> None:
 
     assert response.status_code == 200
     body = response.json()
-    assert len(body["actions"]) == 28
+    assert len(body["actions"]) == len(ACTIONS)
     assert {role["key"] for role in body["roles"]} == {"owner", "manager", "box_office"}
     cell = next(r for r in body["roles"] if r["key"] == "box_office")["permissions"]["order.cancel"]
     assert cell == {"mode": "needs_approval", "default": "needs_approval", "edited": False}

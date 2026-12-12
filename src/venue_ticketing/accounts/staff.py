@@ -2,6 +2,7 @@
 
 from typing import Any, cast
 
+from django.db import transaction
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import serializers, status
 from rest_framework.request import Request
@@ -11,6 +12,7 @@ from rest_framework.views import APIView
 from venue_ticketing.access.catalog import OWNER
 from venue_ticketing.access.models import Role
 from venue_ticketing.access.permissions import has_action
+from venue_ticketing.audit.services import record
 
 from . import invitations
 from .emails import send_invitation_email
@@ -91,12 +93,19 @@ class InviteView(APIView):
         serializer.is_valid(raise_exception=True)
         data: dict[str, Any] = serializer.validated_data
         try:
-            invitation, token = invitations.create_invitation(
-                data["email"],
-                role=data["role"],
-                name=data.get("name", ""),
-                invited_by=cast(User, request.user),
-            )
+            with transaction.atomic():
+                invitation, token = invitations.create_invitation(
+                    data["email"],
+                    role=data["role"],
+                    name=data.get("name", ""),
+                    invited_by=cast(User, request.user),
+                )
+                record(
+                    cast(User, request.user),
+                    "staff.invited",
+                    f"Invited {invitation.email} as {invitation.role.name}",
+                    invitation,
+                )
         except invitations.AlreadyStaffError:
             return Response(
                 {"detail": "That person is already on the staff."},
@@ -143,9 +152,18 @@ class StaffDetailView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if "role" in data:
-            target.role = data["role"]
-        if "is_active" in data:
-            target.is_active = data["is_active"]
-        target.save()
+        with transaction.atomic():
+            old_role = target.role.name
+            if "role" in data:
+                target.role = data["role"]
+            if "is_active" in data:
+                target.is_active = data["is_active"]
+            target.save()
+            record(
+                cast(User, request.user),
+                "staff.updated",
+                f"Changed {target.email}",
+                target,
+                {"role": [old_role, target.role.name], "is_active": target.is_active},
+            )
         return Response(StaffSerializer(target).data)

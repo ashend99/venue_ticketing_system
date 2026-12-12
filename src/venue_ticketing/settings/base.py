@@ -29,6 +29,8 @@ INSTALLED_APPS = [
     "venue_ticketing.core",
     "venue_ticketing.access",
     "venue_ticketing.accounts",
+    "venue_ticketing.audit",
+    "venue_ticketing.approvals",
     "venue_ticketing.health",
 ]
 
@@ -50,6 +52,10 @@ AUTH_LOCKOUT_MINUTES = 15
 TOTP_ENCRYPTION_KEY = env("TOTP_ENCRYPTION_KEY")  # Fernet key; see .env.example
 SECOND_STEP_PENDING_SECONDS = 300  # time allowed between the password and the code
 RECOVERY_CODE_COUNT = 8
+
+# Approvals: how long a request waits, and how long an approval stays usable.
+APPROVAL_PENDING_DAYS = 7
+APPROVAL_VALID_HOURS = 24
 
 # Where staff open the admin panel; used in invitation emails.
 ADMIN_BASE_URL = env("ADMIN_BASE_URL", default="http://localhost:5173")

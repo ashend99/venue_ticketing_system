@@ -10,6 +10,7 @@ from django.core.management.base import CommandError
 from rest_framework.test import APIClient
 
 from tests.accounts.factories import make_user
+from venue_ticketing.access.catalog import ACTIONS
 from venue_ticketing.access.models import Role, RolePermission
 from venue_ticketing.accounts.models import Invitation, User
 
@@ -217,4 +218,4 @@ def test_me_includes_the_role_and_every_permission() -> None:
     assert body["permissions"]["order.sell_desk"] == "allowed"
     assert body["permissions"]["order.cancel"] == "needs_approval"
     assert body["permissions"]["report.view_sales"] == "not_allowed"
-    assert len(body["permissions"]) == 28
+    assert len(body["permissions"]) == len(ACTIONS)

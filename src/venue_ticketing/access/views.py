@@ -1,12 +1,16 @@
 """Endpoints for managing roles. Only people allowed ``role.manage`` can use them."""
 
-from typing import Any
+from typing import Any, cast
 
+from django.db import transaction
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from venue_ticketing.accounts.models import User
+from venue_ticketing.audit.services import record
 
 from .catalog import ACTIONS
 from .models import Role
@@ -22,6 +26,7 @@ from .services import (
     RoleError,
     create_role,
     delete_role,
+    permissions_of,
     reset_permissions,
     set_permissions,
     update_role,
@@ -59,7 +64,11 @@ class RoleListView(APIView):
         serializer.is_valid(raise_exception=True)
         data: dict[str, Any] = serializer.validated_data
         try:
-            role = create_role(data["name"], data["copy_from"], data.get("requires_second_step"))
+            with transaction.atomic():
+                role = create_role(
+                    data["name"], data["copy_from"], data.get("requires_second_step")
+                )
+                record(cast(User, request.user), "role.created", f"Created role {role.name}", role)
         except RoleError as error:
             return _refused(error)
         return Response(RoleSerializer(role).data, status=status.HTTP_201_CREATED)
@@ -79,10 +88,27 @@ class RoleDetailView(APIView):
         serializer = RoleUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data: dict[str, Any] = serializer.validated_data
+        before = permissions_of(role)
         try:
-            update_role(role, data.get("name"), data.get("requires_second_step"))
-            if "permissions" in data:
-                set_permissions(role, data["permissions"])
+            with transaction.atomic():
+                update_role(role, data.get("name"), data.get("requires_second_step"))
+                if "permissions" in data:
+                    set_permissions(role, data["permissions"])
+                changed = {
+                    action: {"from": before[action], "to": mode}
+                    for action, mode in permissions_of(role).items()
+                    if before[action] != mode
+                }
+                record(
+                    cast(User, request.user),
+                    "role.updated",
+                    f"Changed role {role.name}",
+                    role,
+                    {
+                        "permissions": changed,
+                        "fields": sorted(k for k in data if k != "permissions"),
+                    },
+                )
         except RoleError as error:
             return _refused(error)
         role.refresh_from_db()
@@ -94,8 +120,11 @@ class RoleDetailView(APIView):
         role = Role.objects.filter(pk=role_id).first()
         if role is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
+        name = role.name
         try:
-            delete_role(role)
+            with transaction.atomic():
+                record(cast(User, request.user), "role.deleted", f"Deleted role {name}", role)
+                delete_role(role)
         except RoleError as error:
             return _refused(error)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -114,8 +143,17 @@ class RoleResetView(APIView):
             return Response(status=status.HTTP_404_NOT_FOUND)
         serializer = RoleResetSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        action = serializer.validated_data.get("action")
         try:
-            reset_permissions(role, serializer.validated_data.get("action"))
+            with transaction.atomic():
+                reset_permissions(role, action)
+                record(
+                    cast(User, request.user),
+                    "role.reset",
+                    f"Reset role {role.name} to the defaults",
+                    role,
+                    {"action": action},
+                )
         except RoleError as error:
             return _refused(error)
         role.refresh_from_db()
