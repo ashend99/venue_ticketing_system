@@ -536,3 +536,44 @@ flowchart TD
     N --> E["Daily email, once per day"]
     N --> X["CSV exports, expire after 24 hours"]
 ```
+
+## Phase 9: central admin and operations
+
+One more deployment runs the same code with `CENTRAL_ADMIN_ENABLED=true`. It serves the central
+endpoints and shows the central screens; in every other deployment those endpoints answer 404 and
+the menu entries stay hidden. Tenants only push outwards, so the central admin never reads a
+tenant's database.
+
+| What | URL | Who |
+|---|---|---|
+| Receive a batch of events | `POST /api/v1/central/ingest/events` | A tenant, signed |
+| Receive a heartbeat (answers with the tenant's features) | `POST /api/v1/central/ingest/heartbeat` | A tenant, signed |
+| Tenants with live health, add, change | `GET/POST /api/v1/admin/central/tenants`, `PATCH .../tenants/<id>` | `central.view` / `central.manage` |
+| Packages | `GET/POST /api/v1/admin/central/packages`, `PUT .../packages/<id>` | same |
+| Releases and rollout | `GET/POST /api/v1/admin/central/releases`, `POST .../rollouts/<id>/approve` | same |
+| Recent events and health changes | `GET /api/v1/admin/central/feed` | `central.view` |
+| Tenant health for Prometheus | `GET /central/metrics` (bearer token) | The observability stack |
+
+Signed requests carry `X-Tenant-Id`, `X-Timestamp` and `X-Signature` (HMAC-SHA256 of
+`timestamp.body` with the tenant's secret). A request older than five minutes is refused.
+
+Tenant side: `events.send_to_central` (every 30 seconds) sends events not yet accepted, oldest first,
+and marks them sent only after the central admin answers. `events.send_heartbeat` (every minute)
+reports version, waiting events, database and cache health, and stores the features it gets back.
+Central side: `central.check_tenants` (every minute) marks a tenant late after 3 minutes and silent
+after 10.
+
+```mermaid
+flowchart LR
+    T["Tenant: outbox table"] -->|"signed batch, every 30 s"| C["Central admin"]
+    T -->|"signed heartbeat, every minute"| C
+    C -->|"answer: features for this tenant"| T
+    C --> P["Packages and feature switches"]
+    C --> R["Releases: one tenant at a time"]
+    C --> M["/central/metrics to Prometheus"]
+```
+
+Feature switches: `desk_sales`, `reservations`, `scanning`, `reports`, `exports`. A tenant without a
+package has everything. A switched-off feature answers 403 "This feature is not part of your plan."
+Rollout: a release is approved for a tenant only when every tenant before it has the new version and
+is healthy. Observability config is in `ops/observability/`.

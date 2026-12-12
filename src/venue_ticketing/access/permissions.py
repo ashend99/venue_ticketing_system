@@ -5,6 +5,8 @@ from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
+from venue_ticketing.core.features import is_enabled
+
 from .catalog import ALLOWED, NEEDS_APPROVAL
 from .services import mode_for
 
@@ -53,3 +55,34 @@ def has_action(action: str) -> type[BasePermission]:
 
     HasAction.__name__ = f"HasAction[{action}]"
     return HasAction
+
+
+def feature_on(name: str) -> type[BasePermission]:
+    """Build a permission class that refuses requests while the central admin has the feature off.
+
+    Args:
+        name: The feature name (see ``core.features``).
+
+    Returns:
+        A permission class for the view.
+    """
+
+    class FeatureOn(BasePermission):
+        """Lets the request through only when the tenant has the feature."""
+
+        message = "This feature is not part of your plan."
+
+        def has_permission(self, request: Request, view: APIView) -> bool:
+            """Check the tenant's enabled features.
+
+            Args:
+                request: The incoming DRF request.
+                view: The view being accessed.
+
+            Returns:
+                True when the feature is on.
+            """
+            return is_enabled(name)
+
+    FeatureOn.__name__ = f"FeatureOn[{name}]"
+    return FeatureOn

@@ -1,5 +1,6 @@
 """API representations for sign-in."""
 
+from django.conf import settings
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -49,7 +50,14 @@ class UserSerializer(serializers.ModelSerializer[User]):
         Returns:
             A map of action key to mode.
         """
-        return permissions_of(user.role)
+        modes = permissions_of(user.role)
+        # The central screens exist only in the central admin deployment, so a tenant's owner
+        # never sees them even though the owner role carries the actions.
+        if not settings.CENTRAL_ADMIN_ENABLED:
+            modes = {
+                k: ("not_allowed" if k.startswith("central.") else v) for k, v in modes.items()
+            }
+        return modes
 
 
 class LoginResponseSerializer(serializers.Serializer[dict[str, object]]):

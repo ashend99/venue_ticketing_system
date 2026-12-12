@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "venue_ticketing.payments",
     "venue_ticketing.tickets",
     "venue_ticketing.reports",
+    "venue_ticketing.central",
     "venue_ticketing.events",
     "venue_ticketing.observability",
     "venue_ticketing.health",
@@ -181,6 +182,17 @@ CELERY_BEAT_SCHEDULE = {
 # Where buyers open the website; used in payment return addresses and emails.
 PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", default="http://localhost:5173")
 # The payment provider. "fake" runs the whole flow with no outside service.
+# The central admin: where this tenant sends signed event batches and heartbeats. Empty means
+# this deployment reports nowhere (the tenant keeps working either way).
+TENANT_ID = env("TENANT_ID", default="")
+CENTRAL_ADMIN_URL = env("CENTRAL_ADMIN_URL", default="")
+CENTRAL_ADMIN_SECRET = env("CENTRAL_ADMIN_SECRET", default="")
+# The platform version this deployment runs, reported in every heartbeat.
+PLATFORM_VERSION = env("PLATFORM_VERSION", default="0.1.0")
+# True only in the central admin deployment, which then serves the /central endpoints.
+CENTRAL_ADMIN_ENABLED = env.bool("CENTRAL_ADMIN_ENABLED", default=False)
+# A signed request older than this is refused, so a captured one cannot be replayed later.
+CENTRAL_SIGNATURE_MAX_AGE_SECONDS = 300
 PAYMENT_PROVIDER = env("PAYMENT_PROVIDER", default="fake")
 FAKE_PROVIDER_SECRET = env("FAKE_PROVIDER_SECRET", default="dev-only-fake-provider-secret")
 MAX_PAYMENT_ATTEMPTS = 3
@@ -206,6 +218,9 @@ CELERY_BEAT_SCHEDULE.update(
     {
         "expire-orders-and-holds": {"task": "booking.expire", "schedule": 60.0},
         "retry-refunds": {"task": "payments.retry_refunds", "schedule": 120.0},
+        "send-events-to-central": {"task": "events.send_to_central", "schedule": 30.0},
+        "check-tenants": {"task": "central.check_tenants", "schedule": 60.0},
+        "send-heartbeat": {"task": "events.send_heartbeat", "schedule": 60.0},
         "expire-reservations": {"task": "booking.expire_reservations", "schedule": 300.0},
         "build-report-summaries": {"task": "reports.build_summaries", "schedule": 1800.0},
         "send-daily-report": {"task": "reports.send_daily_email", "schedule": 900.0},

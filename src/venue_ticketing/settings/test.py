@@ -17,6 +17,8 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/1")
 from .base import *  # noqa: F403
 
 DEBUG = False
+CENTRAL_ADMIN_ENABLED = True
+PLATFORM_VERSION = "1.0.0"
 # Fast password hashing keeps tests quick. Never use this outside tests.
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 # Tasks run inline in tests, so no worker is needed.

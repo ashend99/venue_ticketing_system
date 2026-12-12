@@ -16,6 +16,8 @@ class OutboxEvent(BaseModel):
     type = models.CharField(max_length=100, db_index=True)
     payload = models.JSONField(default=dict, blank=True)
     published_at = models.DateTimeField(null=True, blank=True)
+    # When the central admin accepted it. Separate from ``published_at`` (local handlers).
+    sent_to_central_at = models.DateTimeField(null=True, blank=True)
     attempts = models.PositiveIntegerField(default=0)
     last_error = models.CharField(max_length=300, blank=True)
 

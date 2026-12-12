@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from venue_ticketing.access.catalog import ALLOWED, NEEDS_APPROVAL
+from venue_ticketing.access.permissions import feature_on
 from venue_ticketing.access.services import mode_for
 from venue_ticketing.accounts.models import User
 from venue_ticketing.booking.staff import authorise
@@ -109,7 +110,7 @@ def _range(request: Request) -> tuple[date, date, str]:
 class OverviewView(APIView):
     """Today at a glance. Money is left out for roles that may not see it."""
 
-    permission_classes = [needs_any(*SEATS)]
+    permission_classes = [feature_on("reports"), needs_any(*SEATS)]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
@@ -131,7 +132,7 @@ class OverviewView(APIView):
 class SalesView(APIView):
     """Sales by day, showing, channel or price tier."""
 
-    permission_classes = [needs_any(MONEY)]
+    permission_classes = [feature_on("reports"), needs_any(MONEY)]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
@@ -158,7 +159,7 @@ class SalesView(APIView):
 class SeatsView(APIView):
     """Seats filled for upcoming showings. No income is shown."""
 
-    permission_classes = [needs_any(*SEATS)]
+    permission_classes = [feature_on("reports"), needs_any(*SEATS)]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
@@ -176,7 +177,7 @@ class SeatsView(APIView):
 class DeskTakingsView(APIView):
     """Each staff member's cash and card takings, and sales by channel."""
 
-    permission_classes = [needs_any(MONEY)]
+    permission_classes = [feature_on("reports"), needs_any(MONEY)]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
@@ -200,7 +201,7 @@ class DeskTakingsView(APIView):
 class EntryView(APIView):
     """Scanned against sold for one showing."""
 
-    permission_classes = [needs_any(*SEATS)]
+    permission_classes = [feature_on("reports"), needs_any(*SEATS)]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, occurrence_id: UUID) -> Response:
@@ -228,7 +229,7 @@ class ExportInput(serializers.Serializer[Any]):
 class ExportListView(APIView):
     """List exports, or ask for one."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [feature_on("exports"), IsAuthenticated]
 
     @extend_schema(operation_id="admin_exports_list", responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
@@ -279,7 +280,7 @@ class ExportListView(APIView):
 class ExportDownloadView(APIView):
     """Download a finished export before it expires."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [feature_on("exports"), IsAuthenticated]
 
     @extend_schema(responses=OpenApiTypes.BINARY)
     def get(self, request: Request, job_id: UUID) -> HttpResponse:

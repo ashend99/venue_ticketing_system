@@ -18,7 +18,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from venue_ticketing.access.catalog import ALLOWED, NEEDS_APPROVAL
-from venue_ticketing.access.permissions import has_action
+from venue_ticketing.access.permissions import feature_on, has_action
 from venue_ticketing.access.services import mode_for
 from venue_ticketing.accounts.models import User
 from venue_ticketing.catalog.models import Occurrence, Reservation
@@ -208,7 +208,7 @@ class StaffHoldInput(serializers.Serializer[Any]):
 class StaffHoldView(StaffView):
     """Create a staff hold, or read the staff member's running one."""
 
-    permission_classes = [has_action("order.sell_desk")]
+    permission_classes = [feature_on("desk_sales"), has_action("order.sell_desk")]
 
     @extend_schema(request=StaffHoldInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
@@ -248,7 +248,7 @@ class StaffHoldView(StaffView):
 class StaffHoldDetailView(StaffView):
     """Give a staff hold back early."""
 
-    permission_classes = [has_action("order.sell_desk")]
+    permission_classes = [feature_on("desk_sales"), has_action("order.sell_desk")]
 
     @extend_schema(responses={204: None})
     def delete(self, request: Request, hold_id: UUID) -> Response:
@@ -305,7 +305,7 @@ def _sale_response(sale: desk.Sale) -> Response:
 class SaleView(StaffView):
     """Sell the held seats and take payment, in one request."""
 
-    permission_classes = [has_action("order.sell_desk")]
+    permission_classes = [feature_on("desk_sales"), has_action("order.sell_desk")]
 
     @extend_schema(request=SaleInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
@@ -370,7 +370,8 @@ class ReservationListView(StaffView):
     """List reservations, or make one."""
 
     permission_classes = [
-        any_of("reservation.create", "reservation.convert", "reservation.release")
+        feature_on("reservations"),
+        any_of("reservation.create", "reservation.convert", "reservation.release"),
     ]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
@@ -429,7 +430,7 @@ class ReleaseInput(serializers.Serializer[Any]):
 class ReservationReleaseView(StaffView):
     """Give reserved seats back to sale."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [feature_on("reservations"), IsAuthenticated]
 
     @extend_schema(request=ReleaseInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, reservation_id: UUID) -> Response:
@@ -476,7 +477,7 @@ class ConvertInput(serializers.Serializer[Any]):
 class ReservationConvertView(StaffView):
     """Turn a reservation into an order. Converting twice makes one set of tickets."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [feature_on("reservations"), IsAuthenticated]
 
     @extend_schema(request=ConvertInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, reservation_id: UUID) -> Response:
@@ -539,7 +540,7 @@ class StaffSalesInput(serializers.Serializer[Any]):
 class StaffSalesOpenView(StaffView):
     """Open staff sales early. One approval covers the showing."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [feature_on("desk_sales"), IsAuthenticated]
 
     @extend_schema(request=StaffSalesInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, occurrence_id: UUID) -> Response:
@@ -586,7 +587,7 @@ class PrintInput(serializers.Serializer[Any]):
 class PrintTicketsView(StaffView):
     """Prepare an order's tickets for printing, and count the print."""
 
-    permission_classes = [has_action("order.sell_desk")]
+    permission_classes = [feature_on("desk_sales"), has_action("order.sell_desk")]
 
     @extend_schema(request=PrintInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:

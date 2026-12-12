@@ -14,6 +14,7 @@ from django.utils import timezone
 from venue_ticketing.accounts.models import User
 from venue_ticketing.audit.services import record
 from venue_ticketing.core.models import TenantSettings
+from venue_ticketing.events.services import emit
 from venue_ticketing.venues.models import Layout, Seat
 
 from .models import (
@@ -431,6 +432,7 @@ def publish_occurrence(
         ]
     )
     record(user, "occurrence.published", f"Published {occurrence}", occurrence)
+    emit("occurrence.published", {"occurrence_id": str(occurrence.pk)})
     return occurrence
 
 

@@ -4,6 +4,11 @@ import type { ComponentType } from 'react'
 import { useAuth } from './AuthContext'
 import ApprovalsScreen from './screens/ApprovalsScreen'
 import BoxOfficeScreen from './screens/BoxOfficeScreen'
+import CentralEventsScreen from './screens/CentralEventsScreen'
+import CentralHealthScreen from './screens/CentralHealthScreen'
+import CentralPackagesScreen from './screens/CentralPackagesScreen'
+import CentralReleasesScreen from './screens/CentralReleasesScreen'
+import CentralTenantsScreen from './screens/CentralTenantsScreen'
 import EventsScreen from './screens/EventsScreen'
 import LayoutsScreen from './screens/LayoutsScreen'
 import OrdersScreen from './screens/OrdersScreen'
@@ -60,6 +65,16 @@ const MENU: MenuItem[] = [
     screen: ReportsScreen,
   },
   { key: 'approvals', label: 'Approvals', screen: ApprovalsScreen },
+  { key: 'c-tenants', label: 'Tenants', needs: ['central.view'], screen: CentralTenantsScreen },
+  { key: 'c-packages', label: 'Packages', needs: ['central.view'], screen: CentralPackagesScreen },
+  { key: 'c-releases', label: 'Releases', needs: ['central.view'], screen: CentralReleasesScreen },
+  {
+    key: 'c-events',
+    label: 'Events received',
+    needs: ['central.view'],
+    screen: CentralEventsScreen,
+  },
+  { key: 'c-health', label: 'Tenant health', needs: ['central.view'], screen: CentralHealthScreen },
   {
     key: 'staff',
     label: 'Staff and permissions',

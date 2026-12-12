@@ -135,6 +135,9 @@ class TenantSettings(BaseModel):
         default=8, validators=[MaxValueValidator(23)]
     )
     daily_report_recipients = models.TextField(blank=True)
+    # Features the central admin switched on for this tenant. None means everything is on, which
+    # is also the state before the first heartbeat reply arrives.
+    enabled_features = models.JSONField(null=True, blank=True)
     # The paper size for printed tickets.
     PAPER_SIZES = [("a4", "A4"), ("a5", "A5"), ("roll", "Narrow roll")]
     ticket_paper_size = models.CharField(max_length=4, choices=PAPER_SIZES, default="a4")

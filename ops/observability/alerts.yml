@@ -1,0 +1,22 @@
+# Alert rules. They read the same states the central admin shows on its Health screen.
+groups:
+  - name: tenants
+    rules:
+      - alert: TenantSilent
+        expr: tenant_silent == 1
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.tenant }} has stopped sending heartbeats"
+      - alert: TenantUnwell
+        expr: tenant_up == 0 and tenant_silent == 0
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: "{{ $labels.tenant }} reports a problem with its database, cache or queue"
+      - alert: TenantEventsBacklog
+        expr: tenant_outbox_waiting > 1000
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "{{ $labels.tenant }} has many events waiting to reach the central admin"

@@ -397,3 +397,45 @@ export interface ExportRow {
   filename: string
   expires_at: string | null
 }
+
+export interface CentralTenant {
+  id: string
+  slug: string
+  name: string
+  domain: string
+  region: string
+  status: 'active' | 'suspended'
+  package: string | null
+  package_id: string | null
+  features: string[]
+  version: string
+  state: 'waiting' | 'healthy' | 'degraded' | 'late' | 'silent'
+  last_heartbeat_at: string | null
+  queue_size: number
+  orders_paid: number
+  orders_cancelled: number
+  orders_refunded: number
+  revenue_minor: number
+  tickets_scanned: number
+  occurrences_published: number
+}
+
+export interface CentralPackage {
+  id: string
+  name: string
+  description: string
+  features: string[]
+}
+
+export interface CentralRelease {
+  id: string
+  version: string
+  notes: string
+  created_at: string
+  rollouts: { id: string; tenant: string; status: string; tenant_version: string }[]
+}
+
+export interface CentralFeed {
+  events: { id: string; tenant: string; type: string; occurred_at: string }[]
+  alerts: { id: string; tenant: string; state: string; previous_state: string; at: string }[]
+}

@@ -1,0 +1,27 @@
+# Central observability: one Prometheus that reads the central admin's tenant health and each
+# tenant's own metrics. Open standards only, so any host can run it. Not run on the build machine.
+global:
+  scrape_interval: 30s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  # Tenant health as the central admin sees it (heartbeats, waiting events, silence).
+  - job_name: central-admin
+    metrics_path: /central/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/central-metrics-token
+    static_configs:
+      - targets: ["central.example.internal:8000"]
+
+  # Each tenant's own request, payment and scan metrics. List one target per tenant.
+  - job_name: tenants
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/tenant-metrics-token
+    static_configs:
+      - targets: ["tenant-a.example.internal:8000"]
+        labels: { tenant: tenant-a }

@@ -488,7 +488,14 @@ def finalise_paid_order(order_id: UUID, now: datetime | None = None) -> str:
     order.save(update_fields=["status", "paid_at", "updated_at"])
     if order.hold_id is not None:  # pragma: no branch
         Hold.objects.filter(id=order.hold_id).update(status=Hold.CONVERTED)
-    emit("order.paid", {"order_id": str(order.pk)})
+    emit(
+        "order.paid",
+        {
+            "order_id": str(order.pk),
+            "total_minor": order.total_minor,
+            "channel": order.channel,
+        },
+    )
     return PAID_NOW
 
 

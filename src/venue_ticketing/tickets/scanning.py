@@ -20,6 +20,7 @@ from venue_ticketing.audit.services import record
 from venue_ticketing.catalog.models import Occurrence
 from venue_ticketing.catalog.services import db_now
 from venue_ticketing.core.models import TenantSettings
+from venue_ticketing.events.services import emit
 
 from .models import PairingCode, ScanLog, ScannerDevice, Ticket
 from .signing import verify_token
@@ -392,6 +393,9 @@ def redeem(
             status=Ticket.USED, used_at=now, used_device=device
         )
         if changed == 1:
+            emit(
+                "ticket.scanned", {"ticket_id": str(ticket.pk), "occurrence_id": str(occurrence.pk)}
+            )
             answer = {
                 "result": ScanLog.ACCEPTED,
                 "seat_key": ticket.seat_key,
@@ -494,6 +498,10 @@ def admit_manually(
         occurrence=ticket.occurrence,
         result=ScanLog.ACCEPTED,
         manual_reason=reason.strip(),
+    )
+    emit(
+        "ticket.scanned",
+        {"ticket_id": str(ticket.pk), "occurrence_id": str(ticket.occurrence_id), "manual": True},
     )
     record(
         user,

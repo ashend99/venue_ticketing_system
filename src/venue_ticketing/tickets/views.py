@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from venue_ticketing.access.permissions import has_action
+from venue_ticketing.access.permissions import feature_on, has_action
 from venue_ticketing.accounts.models import User
 
 from . import scanning
@@ -97,7 +97,7 @@ class ScannerView(ScanErrorsMixin, APIView):
     """Base for the endpoints a paired scanner calls."""
 
     authentication_classes = [DeviceAuthentication]
-    permission_classes = [IsDevice]
+    permission_classes = [feature_on("scanning"), IsDevice]
 
 
 class PairInput(serializers.Serializer[Any]):
@@ -110,7 +110,7 @@ class PairView(ScanErrorsMixin, APIView):
     """Swap a one-time pairing code for a device token."""
 
     authentication_classes: list[Any] = []
-    permission_classes: list[Any] = []
+    permission_classes: list[Any] = [feature_on("scanning")]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "scanner_pair"
 
@@ -208,7 +208,7 @@ class NewCodeInput(serializers.Serializer[Any]):
 class ScannerListView(StaffScanView):
     """List scanner devices, or make a pairing code."""
 
-    permission_classes = [has_action("scanner.manage")]
+    permission_classes = [feature_on("scanning"), has_action("scanner.manage")]
 
     @extend_schema(operation_id="admin_scanners_list", responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
@@ -244,7 +244,7 @@ class ScannerListView(StaffScanView):
 class ScannerRevokeView(StaffScanView):
     """Stop a device from scanning."""
 
-    permission_classes = [has_action("scanner.manage")]
+    permission_classes = [feature_on("scanning"), has_action("scanner.manage")]
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, device_id: UUID) -> Response:
@@ -264,7 +264,7 @@ class ScannerRevokeView(StaffScanView):
 class TicketSearchView(StaffScanView):
     """Find a ticket by name, email or order reference."""
 
-    permission_classes = [has_action("ticket.admit_manual")]
+    permission_classes = [feature_on("scanning"), has_action("ticket.admit_manual")]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
@@ -288,7 +288,7 @@ class AdmitInput(serializers.Serializer[Any]):
 class TicketAdmitView(StaffScanView):
     """Admit a ticket by hand."""
 
-    permission_classes = [has_action("ticket.admit_manual")]
+    permission_classes = [feature_on("scanning"), has_action("ticket.admit_manual")]
 
     @extend_schema(request=AdmitInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, ticket_id: UUID) -> Response:
