@@ -98,3 +98,24 @@ class RecoveryCode(BaseModel):
 
     def __str__(self) -> str:
         return f"Recovery code for {self.user.email}"
+
+
+class Invitation(BaseModel):
+    """An invitation for someone to join the staff. There is no public sign-up.
+
+    Only a hash of the secret link is stored, so a copy of the database cannot be used to
+    accept invitations.
+    """
+
+    email = models.EmailField()
+    name = models.CharField(max_length=200, blank=True)
+    token_hash = models.CharField(max_length=64, unique=True)
+    invited_by = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.SET_NULL, related_name="invitations_sent"
+    )
+    second_step_required = models.BooleanField(default=False)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self) -> str:
+        return f"Invitation for {self.email}"

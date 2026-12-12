@@ -10,6 +10,7 @@ urlpatterns = [
     path("second-step", views.SecondStepView.as_view(), name="auth-second-step"),
     path("totp/setup", views.TotpSetupView.as_view(), name="auth-totp-setup"),
     path("totp/confirm", views.TotpConfirmView.as_view(), name="auth-totp-confirm"),
+    path("invitations/accept", views.AcceptInvitationView.as_view(), name="auth-invite-accept"),
     path("logout", views.LogoutView.as_view(), name="auth-logout"),
     path("me", views.MeView.as_view(), name="auth-me"),
 ]

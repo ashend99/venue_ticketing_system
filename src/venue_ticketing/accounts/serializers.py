@@ -46,3 +46,11 @@ class RecoveryCodesSerializer(serializers.Serializer[dict[str, object]]):
 
     recovery_codes = serializers.ListField(child=serializers.CharField())
     user = UserSerializer(required=False)
+
+
+class AcceptInvitationSerializer(serializers.Serializer[dict[str, str]]):
+    """What a new staff member sends to accept an invitation."""
+
+    token = serializers.CharField(max_length=200)
+    password = serializers.CharField(trim_whitespace=False, style={"input_type": "password"})
+    name = serializers.CharField(max_length=200, required=False, allow_blank=True)

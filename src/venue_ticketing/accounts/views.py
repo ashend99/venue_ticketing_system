@@ -4,6 +4,7 @@ from typing import cast
 
 from django.conf import settings
 from django.contrib.auth import login, logout
+from django.core.exceptions import ValidationError
 from django.middleware.csrf import get_token
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -14,9 +15,10 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from . import second_step
+from . import invitations, second_step
 from .models import User
 from .serializers import (
+    AcceptInvitationSerializer,
     CodeSerializer,
     EnrolmentSerializer,
     LoginResponseSerializer,
@@ -216,3 +218,32 @@ class TotpConfirmView(APIView):
             _sign_in(request, user)
             body["user"] = UserSerializer(user).data
         return Response(body)
+
+
+class AcceptInvitationView(APIView):
+    """Accept an emailed invitation: choose a password and create the staff account."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "invitation"
+
+    @extend_schema(
+        request=AcceptInvitationSerializer,
+        responses={201: OpenApiResponse(description="Account created; now sign in")},
+    )
+    def post(self, request: Request) -> Response:
+        """Create the account. The new user signs in afterwards in the usual way."""
+        serializer = AcceptInvitationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            invitations.accept_invitation(data["token"], data["password"], data.get("name", ""))
+        except invitations.InvalidInvitationError:
+            return Response(
+                {"detail": "This invitation link is not valid any more."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except ValidationError as error:
+            return Response({"password": error.messages}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"status": "created"}, status=status.HTTP_201_CREATED)
