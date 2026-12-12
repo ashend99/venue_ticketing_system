@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "drf_spectacular",
     "venue_ticketing.core",
+    "venue_ticketing.accounts",
     "venue_ticketing.health",
 ]
 
@@ -38,6 +39,12 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
 ]
+
+AUTH_USER_MODEL = "accounts.User"
+
+# Sign-in protection: too many wrong passwords lock the account for a while.
+AUTH_MAX_FAILED_ATTEMPTS = 5
+AUTH_LOCKOUT_MINUTES = 15
 
 ROOT_URLCONF = "venue_ticketing.urls"
 WSGI_APPLICATION = "venue_ticketing.wsgi.application"
@@ -74,6 +81,10 @@ CELERY_TASK_ALWAYS_EAGER = False
 CELERY_TASK_TIME_LIMIT = 300
 
 REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
+    # Secure by default: an endpoint must say explicitly that it is public.
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_THROTTLE_RATES": {"login": "10/min"},
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
 }

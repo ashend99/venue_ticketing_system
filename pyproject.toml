@@ -131,5 +131,10 @@ exclude = ["migrations/"]
 module = ["celery", "celery.*", "environ", "environ.*"]
 ignore_missing_imports = true
 
+# Test code leans on Django and DRF test helpers whose types are loose.
+[[tool.mypy.overrides]]
+module = "tests.*"
+disable_error_code = ["attr-defined", "misc"]
+
 [tool.django-stubs]
 django_settings_module = "venue_ticketing.settings.test"
