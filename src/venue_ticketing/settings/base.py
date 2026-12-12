@@ -26,6 +26,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "rest_framework",
     "drf_spectacular",
+    "venue_ticketing.core",
     "venue_ticketing.health",
 ]
 

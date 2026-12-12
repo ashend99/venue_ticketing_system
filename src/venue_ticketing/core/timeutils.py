@@ -1,0 +1,42 @@
+"""Time zone helpers.
+
+Times are stored in UTC. The tenant's own time zone is used for display and for deciding what a
+"day" means (reports, sales dates).
+"""
+
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+def is_valid_time_zone(name: str) -> bool:
+    """Return True when ``name`` is a known IANA time zone, such as ``Asia/Colombo``."""
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return True
+
+
+def to_tenant_time(moment: datetime, zone_name: str) -> datetime:
+    """Convert an aware datetime into the tenant's time zone."""
+    if moment.tzinfo is None:
+        raise ValueError("moment must be timezone-aware")
+    return moment.astimezone(ZoneInfo(zone_name))
+
+
+def tenant_day_bounds(day: date, zone_name: str) -> tuple[datetime, datetime]:
+    """Return the UTC start (inclusive) and end (exclusive) of a day in the tenant's zone.
+
+    Daylight-saving changes make some days 23 or 25 hours long, so the end is the start of the
+    next local day rather than start plus 24 hours.
+    """
+    zone = ZoneInfo(zone_name)
+    start = datetime.combine(day, time.min, tzinfo=zone)
+    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
+def tenant_today(zone_name: str, now: datetime | None = None) -> date:
+    """Return today's date in the tenant's zone. ``now`` is injectable for tests."""
+    moment = now if now is not None else datetime.now(UTC)
+    return to_tenant_time(moment, zone_name).date()

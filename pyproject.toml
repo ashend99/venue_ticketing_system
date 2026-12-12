@@ -68,6 +68,8 @@ select = [
 ignore = [
     "D100", "D104",   # module and package docstrings are optional
     "D203", "D213",   # conflicting docstring style options; Google-style summary on the first line
+    "D105", "D106",   # magic methods and Django/DRF nested Meta classes need no docstring
+    "RUF012",         # Django and DRF declare mutable class attributes by design (fields, Meta)
 ]
 
 [tool.ruff.lint.per-file-ignores]
