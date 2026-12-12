@@ -44,6 +44,17 @@ def cancel_items(
     Raises ``already_cancelled`` when nothing is left to cancel, so pressing the button twice
     cancels once. Seats already used at the door are left as they are; only valid tickets are
     voided.
+
+    Args:
+        order_id: Primary key of the paid order.
+        seat_keys: Seats to cancel; empty means every seat still active.
+        actor: The staff user, or None when a buyer or a system job cancels.
+        cause: Why the seats are cancelled (staff, buyer, showing, start over or postponement).
+        reason: Free-text reason, kept in the audit log and sent to buyers.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The items that were cancelled.
     """
     _set_lock_timeout()
     now = now or db_now()
@@ -98,12 +109,26 @@ def cancel_items(
 
 
 def active_items(order: Order) -> list[OrderItem]:
-    """The seats of an order that are still the buyer's."""
+    """The seats of an order that are still the buyer's.
+
+    Args:
+        order: The order concerned.
+
+    Returns:
+        The order items that are not cancelled.
+    """
     return [item for item in order.items.all() if item.cancelled_at is None]
 
 
 def has_used_ticket(order: Order) -> bool:
-    """Whether any seat still held by the buyer was already used at the door."""
+    """Whether any seat still held by the buyer was already used at the door.
+
+    Args:
+        order: The order concerned.
+
+    Returns:
+        True when a ticket was already scanned at the door.
+    """
     return Ticket.objects.filter(
         order_item__order=order, order_item__cancelled_at__isnull=True, status=Ticket.USED
     ).exists()

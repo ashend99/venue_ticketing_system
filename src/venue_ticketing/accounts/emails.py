@@ -9,7 +9,12 @@ from .models import Invitation
 
 
 def send_invitation_email(invitation: Invitation, token: str) -> None:
-    """Email an invitation link. The token is only ever sent here, never stored in the clear."""
+    """Email an invitation link. The token is only ever sent here, never stored in the clear.
+
+    Args:
+        invitation: The invitation to send.
+        token: The plain secret for the link; only sent here.
+    """
     tenant = TenantSettings.load().tenant_name
     link = f"{settings.ADMIN_BASE_URL}/accept-invitation?token={token}"
     days = max(1, (invitation.expires_at - invitation.created_at).days)

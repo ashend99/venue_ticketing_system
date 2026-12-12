@@ -29,7 +29,14 @@ SETTLE_WAIVE = "waive"
 
 
 def _paid_order(order_id: UUID) -> Order:
-    """Lock a paid order, or refuse."""
+    """Lock a paid order, or refuse.
+
+    Args:
+        order_id: Primary key of the order.
+
+    Returns:
+        The paid order, locked for update.
+    """
     order = Order.objects.select_for_update().select_related("contact").get(pk=order_id)
     if order.status != Order.PAID:
         raise BookingError("order_not_paid", "Only a paid order can be corrected.", status=409)
@@ -44,6 +51,14 @@ def correct_email(order_id: UUID, new_email: str, actor: User) -> tuple[Order, s
     """Move an order to a corrected email: new codes, a new link, and the old ones stop working.
 
     Returns ``(order, old_email, new_link_token)``. The caller sends the emails after the commit.
+
+    Args:
+        order_id: Primary key of the order.
+        new_email: The corrected email address.
+        actor: The staff user doing this (recorded in the audit log).
+
+    Returns:
+        The order, the old email address and the new access token.
     """
     _set_lock_timeout()
     order = _paid_order(order_id)
@@ -85,12 +100,22 @@ def correct_email(order_id: UUID, new_email: str, actor: User) -> tuple[Order, s
 
 
 def _expire_lapsed(order: Order, now: datetime) -> None:
-    """Free the seats of this order's changes whose payment time has run out."""
+    """Free the seats of this order's changes whose payment time has run out.
+
+    Args:
+        order: The order whose changes are checked.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+    """
     for change in order.seat_changes.filter(status=SeatChange.WAITING, hold_expires_at__lte=now):
         _expire(change)
 
 
 def _expire(change: SeatChange) -> None:
+    """Mark a waiting seat change expired and free its held seat.
+
+    Args:
+        change: The seat change (SeatChange) concerned.
+    """
     change.status = SeatChange.EXPIRED
     change.save(update_fields=["status", "updated_at"])
     OccurrenceSeat.objects.filter(
@@ -99,7 +124,17 @@ def _expire(change: SeatChange) -> None:
 
 
 def _choose_settlement(difference: int, settle: str, reference: str) -> str:
-    """Work out how a price difference is settled, following the tenant's setting."""
+    """Work out how a price difference is settled, following the tenant's setting.
+
+    Args:
+        difference: New seat price minus old seat price, in minor units (negative when cheaper).
+        settle: How a higher price is settled: "link", "desk" or "waive"; None follows the
+            tenant setting.
+        reference: Cash or card machine reference when the difference was paid at the desk.
+
+    Returns:
+        One of the SeatChange settlement values (none, refund_due, desk, link, waived).
+    """
     if difference == 0:
         return SeatChange.NONE
     if difference < 0:
@@ -135,8 +170,21 @@ def start_seat_change(
 ) -> SeatChange:
     """Move one seat of a paid order to another seat of the same showing.
 
-    The buyer keeps the old seat and ticket until the swap. Same or lower price, or a higher
-    price settled at the desk or waived, swaps now. A payment link holds the new seat and waits.
+    The buyer keeps the old seat and ticket until the swap. Same or lower price, or a higher price
+    settled at the desk or waived, swaps now. A payment link holds the new seat and waits.
+
+    Args:
+        order_id: Primary key of the order.
+        old_seat_key: Key of the seat the buyer has now (for example "A1").
+        new_seat_key: Key of the seat to move to.
+        actor: The staff user doing this (recorded in the audit log).
+        settle: How a higher price is settled: "link", "desk" or "waive"; None follows the
+            tenant setting.
+        reference: Cash or card machine reference when the difference was paid at the desk.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The new seat change, waiting for payment when a link is needed.
     """
     _set_lock_timeout()
     now = now or db_now()
@@ -206,7 +254,13 @@ def start_seat_change(
 
 
 def _swap(change: SeatChange, actor: User | None, now: datetime) -> None:
-    """The swap itself: old seat freed, new seat sold, old ticket void, new ticket issued."""
+    """The swap itself: old seat freed, new seat sold, old ticket void, new ticket issued.
+
+    Args:
+        change: The seat change to carry out.
+        actor: The staff user doing this (recorded in the audit log).
+        now: The current time; passed in by tests, otherwise read from the database clock.
+    """
     order = Order.objects.select_for_update().get(pk=change.order_id)
     item = OrderItem.objects.select_for_update().get(pk=change.order_item_id)
     ids = sorted([item.occurrence_seat_id, change.new_occurrence_seat_id])
@@ -269,8 +323,15 @@ SEAT_GONE = "seat_gone"
 def complete_paid_change(change_id: UUID, now: datetime | None = None) -> str:
     """The payment link was paid: finish the swap if the new seat is still ours or free.
 
-    Returns ``seat_gone`` when it is not; the caller then refunds the extra payment and the
-    buyer keeps the old seat.
+    Returns ``seat_gone`` when it is not; the caller then refunds the extra payment and the buyer
+    keeps the old seat.
+
+    Args:
+        change_id: Primary key of the seat change.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        COMPLETED, ALREADY_DONE or SEAT_GONE.
     """
     _set_lock_timeout()
     now = now or db_now()
@@ -286,7 +347,14 @@ def complete_paid_change(change_id: UUID, now: datetime | None = None) -> str:
 
 
 def expire_seat_changes(now: datetime | None = None) -> int:
-    """Housekeeping: free the seats held for payment links that ran out. Returns how many."""
+    """Housekeeping: free the seats held for payment links that ran out. Returns how many.
+
+    Args:
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        Number of changes expired.
+    """
     now = now or db_now()
     count = 0
     for change in SeatChange.objects.filter(status=SeatChange.WAITING, hold_expires_at__lte=now):
@@ -299,7 +367,11 @@ def expire_seat_changes(now: datetime | None = None) -> int:
 
 
 def expire_change(change_id: UUID) -> None:
-    """End a waiting change now and free its held seat."""
+    """End a waiting change now and free its held seat.
+
+    Args:
+        change_id: Primary key of the seat change to end.
+    """
     change = SeatChange.objects.select_for_update().get(pk=change_id)
     if change.status == SeatChange.WAITING:  # pragma: no branch
         _expire(change)

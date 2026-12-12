@@ -51,7 +51,11 @@ class Item:
 
 
 def checklist() -> list[Item]:
-    """The setup steps and whether each is done. They can be done in any order."""
+    """The setup steps and whether each is done. They can be done in any order.
+
+    Returns:
+        The setup steps with their state.
+    """
     settings = TenantSettings.load()
     organisation = bool(
         settings.tenant_name.strip()
@@ -100,18 +104,33 @@ def checklist() -> list[Item]:
 
 
 def is_live() -> bool:
-    """True once the tenant has gone live."""
+    """True once the tenant has gone live.
+
+    Returns:
+        True when go-live has happened.
+    """
     return TenantSettings.load().went_live_at is not None
 
 
 def open_required() -> list[Item]:
-    """Required, available steps that are still open."""
+    """Required, available steps that are still open.
+
+    Returns:
+        The required steps still open.
+    """
     return [item for item in checklist() if item.required and item.available and not item.done]
 
 
 @transaction.atomic
 def go_live(user: User) -> TenantSettings:
-    """Go live. Refused while a required step is open."""
+    """Go live. Refused while a required step is open.
+
+    Args:
+        user: The staff user going live.
+
+    Returns:
+        The settings, now marked live.
+    """
     settings = TenantSettings.load()
     if settings.went_live_at is not None:
         return settings
@@ -126,7 +145,15 @@ def go_live(user: User) -> TenantSettings:
 
 @transaction.atomic
 def update_settings(user: User, values: dict[str, Any]) -> TenantSettings:
-    """Change the organisation's settings. Validated like the admin would."""
+    """Change the organisation's settings. Validated like the admin would.
+
+    Args:
+        user: The staff user making the change.
+        values: Map of setting name to new value; only editable settings are accepted.
+
+    Returns:
+        The settings after the change.
+    """
     settings = TenantSettings.load()
     unknown = set(values) - set(EDITABLE_FIELDS)
     if unknown:

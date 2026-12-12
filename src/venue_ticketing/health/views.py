@@ -6,12 +6,26 @@ from . import checks
 
 
 def live(request: HttpRequest) -> JsonResponse:
-    """Say the process is running. Never touches other services, so it is always fast."""
+    """Say the process is running. Never touches other services, so it is always fast.
+
+    Args:
+        request: The incoming Django request.
+
+    Returns:
+        A JSON response saying the process is alive.
+    """
     return JsonResponse({"status": "ok"})
 
 
 def ready(request: HttpRequest) -> JsonResponse:
-    """Say whether the backend can serve traffic: the database and the cache must answer."""
+    """Say whether the backend can serve traffic: the database and the cache must answer.
+
+    Args:
+        request: The incoming Django request.
+
+    Returns:
+        A JSON response with the checks; status 503 when one fails.
+    """
     results = {"database": checks.check_database(), "cache": checks.check_cache()}
     healthy = all(results.values())
     body = {

@@ -13,13 +13,28 @@ from .models import Ticket
 
 
 def qr_svg(token: str) -> bytes:
-    """The QR code for a token, as SVG."""
+    """The QR code for a token, as SVG.
+
+    Args:
+        token: The ticket token to encode.
+
+    Returns:
+        The SVG image bytes.
+    """
     buffer = io.BytesIO()
     segno.make(token, error="m").save(buffer, kind="svg", scale=6, border=2)
     return buffer.getvalue()
 
 
 def _qr_png(token: str) -> io.BytesIO:
+    """Draw a QR code as a PNG image in memory.
+
+    Args:
+        token: The ticket token to encode.
+
+    Returns:
+        A buffer holding the PNG image.
+    """
     buffer = io.BytesIO()
     segno.make(token, error="m").save(buffer, kind="png", scale=8, border=2)
     buffer.seek(0)
@@ -27,12 +42,26 @@ def _qr_png(token: str) -> io.BytesIO:
 
 
 def _ascii(text: str) -> str:
-    """The built-in PDF fonts only draw basic characters; others become a question mark."""
+    """The built-in PDF fonts only draw basic characters; others become a question mark.
+
+    Args:
+        text: The text to print on the ticket.
+
+    Returns:
+        The text with other characters replaced.
+    """
     return text.encode("latin-1", "replace").decode("latin-1")
 
 
 def order_pdf(order: Order) -> bytes:
-    """One PDF with one page per ticket. The QR code is the same token shown on screen."""
+    """One PDF with one page per ticket. The QR code is the same token shown on screen.
+
+    Args:
+        order: The paid order whose tickets are printed.
+
+    Returns:
+        The PDF file bytes.
+    """
     settings = TenantSettings.load()
     occurrence = order.occurrence
     starts = to_tenant_time(occurrence.starts_at, settings.time_zone)

@@ -21,7 +21,14 @@ class VenueError(Exception):
 
 
 def is_locked(layout: Layout) -> bool:
-    """A layout used by a published occurrence is locked: its seats may not change."""
+    """A layout used by a published occurrence is locked: its seats may not change.
+
+    Args:
+        layout: The seat layout concerned.
+
+    Returns:
+        True when a published showing uses the layout.
+    """
     return layout.occurrences.filter(status__in=LOCKING_STATUSES).exists()
 
 
@@ -30,6 +37,13 @@ def copy_layout(layout: Layout, name: str | None = None) -> Layout:
     """Copy a layout with all its sections and seats.
 
     Seats keep their keys, broken seats stay out of service, and the copy starts unaccepted.
+
+    Args:
+        layout: The seat layout concerned.
+        name: Name for the copy, or None for the default.
+
+    Returns:
+        The new layout.
     """
     base = (name or f"{layout.name} (copy)").strip()
     final, number = base, 2
@@ -73,11 +87,26 @@ def copy_layout(layout: Layout, name: str | None = None) -> Layout:
 
 
 def editable_layout(layout: Layout) -> Layout:
-    """Return the layout itself, or a fresh copy of it when it is locked."""
+    """Return the layout itself, or a fresh copy of it when it is locked.
+
+    Args:
+        layout: The seat layout concerned.
+
+    Returns:
+        The layout itself, or a copy when it is locked.
+    """
     return copy_layout(layout) if is_locked(layout) else layout
 
 
 def _validate_seat_list(data: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Check a seat list and raise a VenueError for the first problem found.
+
+    Args:
+        data: The seat list as sent: a dict with "sections" and "seats".
+
+    Returns:
+        The cleaned sections and seats.
+    """
     sections = data.get("sections")
     seats = data.get("seats")
     if not isinstance(sections, list) or not isinstance(seats, list):
@@ -111,9 +140,17 @@ def _validate_seat_list(data: dict[str, Any]) -> tuple[list[dict[str, Any]], lis
 def apply_seat_list(layout: Layout, data: dict[str, Any], user: User | None = None) -> Layout:
     """Add or update a layout's sections and seats from a seat list.
 
-    Everything is checked before anything is saved. Seats are matched by ``seat_key``; seats
-    missing from the list are left alone, because a seat that has been sold must never vanish.
-    A locked layout is copied first, and the copy is changed. Returns the layout that changed.
+    Everything is checked before anything is saved. Seats are matched by ``seat_key``; seats missing
+    from the list are left alone, because a seat that has been sold must never vanish. A locked
+    layout is copied first, and the copy is changed. Returns the layout that changed.
+
+    Args:
+        layout: The seat layout concerned.
+        data: The seat list: a dict with "sections" and "seats".
+        user: The staff user making the change (recorded in the audit log).
+
+    Returns:
+        The layout holding the seats (a copy when the original was locked).
     """
     sections_data, seats_data = _validate_seat_list(data)
     target = editable_layout(layout)
@@ -158,7 +195,15 @@ def apply_seat_list(layout: Layout, data: dict[str, Any], user: User | None = No
 
 @transaction.atomic
 def accept_layout(layout: Layout, user: User | None = None) -> Layout:
-    """The tenant accepts a prepared layout. Only layouts with seats can be accepted."""
+    """The tenant accepts a prepared layout. Only layouts with seats can be accepted.
+
+    Args:
+        layout: The seat layout concerned.
+        user: The staff user making the change (recorded in the audit log).
+
+    Returns:
+        The accepted layout.
+    """
     if not layout.seats.exists():
         raise VenueError("A layout needs seats before it can be accepted.")
     if layout.accepted_at is None:
@@ -180,6 +225,17 @@ def set_service_status(
     """Mark seats out of service, or back in service, on this layout and any chosen others.
 
     Other layouts must belong to the same room. Returns how many seat rows changed.
+
+    Args:
+        layout: The seat layout concerned.
+        seat_keys: Keys of the seats to change.
+        in_service: True to put the seats back in service, False to take them out.
+        reason: Why they are out of service.
+        user: The staff user making the change (recorded in the audit log).
+        also_layouts: Other layouts of the room to change the same seats on.
+
+    Returns:
+        Number of seats changed.
     """
     reason = reason.strip()
     if not in_service and not reason:
@@ -205,7 +261,15 @@ def set_service_status(
 
 
 def other_layouts_with_keys(layout: Layout, seat_keys: list[str]) -> list[Layout]:
-    """Other layouts of the room that share these seat keys (offered when marking seats broken)."""
+    """Other layouts of the room that share these seat keys (offered when marking seats broken).
+
+    Args:
+        layout: The seat layout concerned.
+        seat_keys: Keys of the seats to look for.
+
+    Returns:
+        The other layouts that contain all those seat keys.
+    """
     return list(
         Layout.objects.filter(room=layout.room, seats__seat_key__in=seat_keys)
         .exclude(pk=layout.pk)
@@ -214,7 +278,11 @@ def other_layouts_with_keys(layout: Layout, seat_keys: list[str]) -> list[Layout
 
 
 def levels_to_show() -> dict[str, Any]:
-    """Which choices the screens should offer. A level with one choice is never shown."""
+    """Which choices the screens should offer. A level with one choice is never shown.
+
+    Returns:
+        A dict saying which levels (location, room, layout) the screens should show.
+    """
     locations = Location.objects.annotate(room_count=Count("rooms")).order_by("name")
     return {
         "show_locations": locations.count() > 1,

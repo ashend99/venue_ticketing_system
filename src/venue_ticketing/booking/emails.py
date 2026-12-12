@@ -16,8 +16,12 @@ from .models import Order, PostponementNotice
 def send_confirmation(order: Order, link: str | None = None) -> None:
     """Email the tickets as a PDF, with a link to the order page.
 
-    ``link`` is the order link; it cannot be rebuilt from the stored hash, so a resend that has
-    no token mails only the PDF and the reference.
+    ``link`` is the order link; it cannot be rebuilt from the stored hash, so a resend that has no
+    token mails only the PDF and the reference.
+
+    Args:
+        order: The order being described or acted on.
+        link: Order-page link included in the email.
     """
     tenant = TenantSettings.load()
     starts = to_tenant_time(order.occurrence.starts_at, tenant.time_zone)
@@ -41,7 +45,11 @@ def send_confirmation(order: Order, link: str | None = None) -> None:
 
 
 def on_order_paid(event: OutboxEvent) -> None:
-    """Outbox handler: send the confirmation once the sale is safely committed."""
+    """Outbox handler: send the confirmation once the sale is safely committed.
+
+    Args:
+        event: The outbox event announcing the paid order.
+    """
     order = (
         Order.objects.select_related("contact", "occurrence__event", "occurrence__room__location")
         .filter(pk=event.payload["order_id"])
@@ -52,7 +60,11 @@ def on_order_paid(event: OutboxEvent) -> None:
 
 
 def send_missing_confirmations() -> int:
-    """Find paid orders whose email never went out and send it. Returns how many were sent."""
+    """Find paid orders whose email never went out and send it. Returns how many were sent.
+
+    Returns:
+        Number of emails sent.
+    """
     sent = 0
     for order in Order.objects.filter(
         status=Order.PAID, confirmation_sent_at__isnull=True
@@ -64,12 +76,26 @@ def send_missing_confirmations() -> int:
 
 
 def order_link(order: Order, token: str) -> str:
-    """The address that opens one order without signing in."""
+    """The address that opens one order without signing in.
+
+    Args:
+        order: The order to link to.
+        token: The order's access token.
+
+    Returns:
+        The order-page URL with the token.
+    """
     return f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}?token={token}"
 
 
 def notify_email_corrected(order: Order, old_email: str, token: str) -> None:
-    """Send the new codes and link to the corrected address, and tell the old address."""
+    """Send the new codes and link to the corrected address, and tell the old address.
+
+    Args:
+        order: The order being described or acted on.
+        old_email: The email address the order had before the correction.
+        token: The new access token for the corrected order.
+    """
     send_confirmation(order, order_link(order, token))
     tenant = TenantSettings.load()
     send_mail(
@@ -85,16 +111,34 @@ def notify_email_corrected(order: Order, old_email: str, token: str) -> None:
 
 
 def notify_seat_changed(order: Order) -> None:
-    """Send the updated tickets after a seat change. The old ticket no longer works."""
+    """Send the updated tickets after a seat change. The old ticket no longer works.
+
+    Args:
+        order: The order being described or acted on.
+    """
     send_confirmation(order)
 
 
 def _page(order: Order) -> str:
+    """Build the plain order-page address.
+
+    Args:
+        order: The order being described or acted on.
+
+    Returns:
+        The order-page URL without a token.
+    """
     return f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}"
 
 
 def send_code(order: Order, purpose: str, code: str) -> None:
-    """Email the confirmation code for a cancellation or a postponement refund."""
+    """Email the confirmation code for a cancellation or a postponement refund.
+
+    Args:
+        order: The order being described or acted on.
+        purpose: What the code is for: cancel or postponement_refund.
+        code: The six-digit code to email.
+    """
     what = "cancel your order" if purpose == "cancel" else "take your refund"
     send_mail(
         subject=f"Your code for order {order.reference}",
@@ -105,7 +149,11 @@ def send_code(order: Order, purpose: str, code: str) -> None:
 
 
 def notify_cancelled(order: Order) -> None:
-    """Tell the buyer their tickets were cancelled. Any refund is announced separately."""
+    """Tell the buyer their tickets were cancelled. Any refund is announced separately.
+
+    Args:
+        order: The order being described or acted on.
+    """
     send_mail(
         subject=f"Your order {order.reference} was cancelled",
         message=(
@@ -118,7 +166,11 @@ def notify_cancelled(order: Order) -> None:
 
 
 def notify_showing_cancelled(order: Order) -> None:
-    """Tell the buyer the showing was cancelled. Refunds follow separately."""
+    """Tell the buyer the showing was cancelled. Refunds follow separately.
+
+    Args:
+        order: The order being described or acted on.
+    """
     tenant = TenantSettings.load()
     send_mail(
         subject=f"{order.occurrence.event.name} was cancelled",
@@ -133,7 +185,12 @@ def notify_showing_cancelled(order: Order) -> None:
 
 
 def notify_refunded(order: Order, amount_minor: int) -> None:
-    """Tell the buyer that money is on its way back."""
+    """Tell the buyer that money is on its way back.
+
+    Args:
+        order: The order being described or acted on.
+        amount_minor: Amount going back, in minor units.
+    """
     tenant = TenantSettings.load()
     send_mail(
         subject=f"Refund for order {order.reference}",
@@ -147,7 +204,11 @@ def notify_refunded(order: Order, amount_minor: int) -> None:
 
 
 def notify_postponed(notice: PostponementNotice) -> None:
-    """Email one buyer about a postponement, or about the new date once it is set."""
+    """Email one buyer about a postponement, or about the new date once it is set.
+
+    Args:
+        notice: The postponement notice (one order, one kind) to send.
+    """
     tenant = TenantSettings.load()
     plan = notice.postponement
     order = notice.order

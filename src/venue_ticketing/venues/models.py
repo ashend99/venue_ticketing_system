@@ -20,6 +20,11 @@ class Location(BaseModel):
         ordering = ["name"]
 
     def __str__(self) -> str:
+        """Show the location as its name.
+
+        Returns:
+            The location's name.
+        """
         return self.name
 
 
@@ -38,6 +43,11 @@ class Room(BaseModel):
         ]
 
     def __str__(self) -> str:
+        """Show the room with its location.
+
+        Returns:
+            Location name and room name.
+        """
         return f"{self.location} / {self.name}"
 
 
@@ -66,6 +76,11 @@ class Layout(BaseModel):
         ]
 
     def __str__(self) -> str:
+        """Show the layout with its room.
+
+        Returns:
+            Room name and layout name.
+        """
         return f"{self.room.name} / {self.name}"
 
 
@@ -84,6 +99,11 @@ class Section(BaseModel):
         ]
 
     def __str__(self) -> str:
+        """Show the section as its name.
+
+        Returns:
+            The section's name.
+        """
         return self.name
 
 
@@ -124,4 +144,9 @@ class Seat(BaseModel):
         ]
 
     def __str__(self) -> str:
+        """Show the seat as its key.
+
+        Returns:
+            The seat key.
+        """
         return self.seat_key

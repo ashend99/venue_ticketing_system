@@ -46,11 +46,25 @@ class ApprovalSerializer(serializers.ModelSerializer[ApprovalRequest]):
         read_only_fields = fields
 
     def get_decided_by_email(self, approval: ApprovalRequest) -> str | None:
-        """Who decided, if anyone has."""
+        """Who decided, if anyone has.
+
+        Args:
+            approval: The approval request being serialised.
+
+        Returns:
+            The decider's email, or None.
+        """
         return approval.decided_by.email if approval.decided_by else None
 
     def get_action_label(self, approval: ApprovalRequest) -> str:
-        """The action's readable name."""
+        """The action's readable name.
+
+        Args:
+            approval: The approval request being serialised.
+
+        Returns:
+            The action's readable name.
+        """
         spec = ACTIONS_BY_KEY.get(approval.action)
         return spec.label if spec else approval.action
 
@@ -70,7 +84,14 @@ class DecisionSerializer(serializers.Serializer[Any]):
 
 
 def _approvable_actions(user: User) -> list[str]:
-    """Actions this user may approve (their own mode is 'allowed')."""
+    """Actions this user may approve (their own mode is 'allowed').
+
+    Args:
+        user: The signed-in staff user.
+
+    Returns:
+        Action keys the user may approve.
+    """
     return list(
         RolePermission.objects.filter(role_id=user.role_id, mode=ALLOWED).values_list(
             "action", flat=True
@@ -79,6 +100,14 @@ def _approvable_actions(user: User) -> list[str]:
 
 
 def _find(approval_id: str) -> ApprovalRequest | None:
+    """Look up an approval request.
+
+    Args:
+        approval_id: Primary key of the approval request.
+
+    Returns:
+        The request with its people loaded, or None.
+    """
     return (
         ApprovalRequest.objects.select_related("requester", "decided_by")
         .filter(pk=approval_id)
@@ -93,7 +122,14 @@ class ApprovalListView(APIView):
 
     @extend_schema(responses=ApprovalSerializer(many=True))
     def get(self, request: Request) -> Response:
-        """Return ``mine`` (default) or ``to_decide`` requests, optionally by status."""
+        """Return ``mine`` (default) or ``to_decide`` requests, optionally by status.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            A list of approval requests.
+        """
         user = cast(User, request.user)
         services.expire_stale()
         requests: QuerySet[ApprovalRequest] = ApprovalRequest.objects.select_related(
@@ -111,7 +147,14 @@ class ApprovalListView(APIView):
 
     @extend_schema(request=ApprovalCreateSerializer, responses={201: ApprovalSerializer})
     def post(self, request: Request) -> Response:
-        """Ask for approval to do something."""
+        """Ask for approval to do something.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            201 with the new request.
+        """
         serializer = ApprovalCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data: dict[str, Any] = serializer.validated_data
@@ -130,11 +173,28 @@ class _DecisionView(APIView):
     permission_classes = [IsAuthenticated]
 
     def perform(self, approval: ApprovalRequest, user: User, note: str) -> ApprovalRequest:
-        """Carry out the decision. Overridden by each view."""
+        """Carry out the decision. Overridden by each view.
+
+        Args:
+            approval: The approval request concerned.
+            user: The staff user deciding.
+            note: Optional note from the person deciding.
+
+        Returns:
+            The request after the decision.
+        """
         raise NotImplementedError  # pragma: no cover - each view supplies its own
 
     def post(self, request: Request, approval_id: str) -> Response:
-        """Find the request and apply the decision."""
+        """Find the request and apply the decision.
+
+        Args:
+            request: The incoming DRF request.
+            approval_id: Primary key of the approval request, from the URL.
+
+        Returns:
+            The request after the decision.
+        """
         approval = _find(approval_id)
         if approval is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
@@ -154,11 +214,28 @@ class ApproveView(_DecisionView):
 
     @extend_schema(request=DecisionSerializer, responses=ApprovalSerializer)
     def post(self, request: Request, approval_id: str) -> Response:
-        """Approve the request."""
+        """Approve the request.
+
+        Args:
+            request: The incoming DRF request.
+            approval_id: Primary key of the approval request, from the URL.
+
+        Returns:
+            The approved request.
+        """
         return super().post(request, approval_id)
 
     def perform(self, approval: ApprovalRequest, user: User, note: str) -> ApprovalRequest:
-        """Approve it."""
+        """Approve it.
+
+        Args:
+            approval: The approval request concerned.
+            user: The staff user approving.
+            note: Optional note from the person deciding.
+
+        Returns:
+            The approved request.
+        """
         return services.approve(approval, user, note)
 
 
@@ -167,11 +244,28 @@ class RejectView(_DecisionView):
 
     @extend_schema(request=DecisionSerializer, responses=ApprovalSerializer)
     def post(self, request: Request, approval_id: str) -> Response:
-        """Reject the request."""
+        """Reject the request.
+
+        Args:
+            request: The incoming DRF request.
+            approval_id: Primary key of the approval request, from the URL.
+
+        Returns:
+            The rejected request.
+        """
         return super().post(request, approval_id)
 
     def perform(self, approval: ApprovalRequest, user: User, note: str) -> ApprovalRequest:
-        """Reject it."""
+        """Reject it.
+
+        Args:
+            approval: The approval request concerned.
+            user: The staff user rejecting.
+            note: Optional note from the person deciding.
+
+        Returns:
+            The rejected request.
+        """
         return services.reject(approval, user, note)
 
 
@@ -180,9 +274,26 @@ class CancelView(_DecisionView):
 
     @extend_schema(request=None, responses=ApprovalSerializer)
     def post(self, request: Request, approval_id: str) -> Response:
-        """Withdraw the request."""
+        """Withdraw the request.
+
+        Args:
+            request: The incoming DRF request.
+            approval_id: Primary key of the approval request, from the URL.
+
+        Returns:
+            The withdrawn request.
+        """
         return super().post(request, approval_id)
 
     def perform(self, approval: ApprovalRequest, user: User, note: str) -> ApprovalRequest:
-        """Withdraw it."""
+        """Withdraw it.
+
+        Args:
+            approval: The approval request concerned.
+            user: The requester withdrawing it.
+            note: Optional note from the person deciding.
+
+        Returns:
+            The withdrawn request.
+        """
         return services.cancel(approval, user)

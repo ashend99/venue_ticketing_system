@@ -18,12 +18,31 @@ EXPIRED = "expired"
 
 def _hash(order: Order, purpose: str, code: str) -> str:
     # The order and purpose are mixed in, so a code for one request cannot confirm another.
+    """Hash a code together with its order and purpose.
+
+    Args:
+        order: The order the code belongs to.
+        purpose: What the code is for.
+        code: The plain code.
+
+    Returns:
+        The hash that is stored instead of the code.
+    """
     return hash_token(f"{order.pk}:{purpose}:{code}")
 
 
 @transaction.atomic
 def issue_code(order: Order, purpose: str, now: datetime | None = None) -> str:
-    """Make a new six-digit code for an order. Earlier unused codes stop working."""
+    """Make a new six-digit code for an order. Earlier unused codes stop working.
+
+    Args:
+        order: The order concerned.
+        purpose: What the code is for: cancel or postponement_refund.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The new plain code, to be emailed (only its hash is stored).
+    """
     now = now or db_now()
     OrderCode.objects.filter(order=order, purpose=purpose, used_at__isnull=True).update(used_at=now)
     code = f"{secrets.randbelow(10**6):06d}"
@@ -38,7 +57,17 @@ def issue_code(order: Order, purpose: str, now: datetime | None = None) -> str:
 
 @transaction.atomic
 def _check(order: Order, purpose: str, code: str, now: datetime) -> str:
-    """Compare a code. A right code is used up; a wrong one counts as a try."""
+    """Compare a code. A right code is used up; a wrong one counts as a try.
+
+    Args:
+        order: The order concerned.
+        purpose: What the code is for: cancel or postponement_refund.
+        code: The code the buyer typed, or the new code to hash.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        OK, EXPIRED or INVALID.
+    """
     row = (
         OrderCode.objects.select_for_update()
         .filter(order=order, purpose=purpose, used_at__isnull=True)
@@ -61,8 +90,14 @@ def _check(order: Order, purpose: str, code: str, now: datetime) -> str:
 def use_code(order: Order, purpose: str, code: str, now: datetime | None = None) -> None:
     """Accept a right code (once) or raise. Call outside any larger transaction.
 
-    The result is saved before this returns, so wrong tries are counted even though the caller
-    then raises.
+    The result is saved before this returns, so wrong tries are counted even though the caller then
+    raises.
+
+    Args:
+        order: The order concerned.
+        purpose: What the code is for: cancel or postponement_refund.
+        code: The code the buyer typed, or the new code to hash.
+        now: The current time; passed in by tests, otherwise read from the database clock.
     """
     outcome = _check(order, purpose, code, now or db_now())
     if outcome == EXPIRED:

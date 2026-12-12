@@ -21,6 +21,11 @@ class Role(BaseModel):
     requires_second_step = models.BooleanField(default=False)
 
     def __str__(self) -> str:
+        """Show the role as its name.
+
+        Returns:
+            The role's name.
+        """
         return self.name
 
 
@@ -37,4 +42,9 @@ class RolePermission(BaseModel):
         ]
 
     def __str__(self) -> str:
+        """Show the permission as role, action and mode.
+
+        Returns:
+            Role, action and mode as one line.
+        """
         return f"{self.role}: {self.action} = {self.mode}"

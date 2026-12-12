@@ -12,7 +12,14 @@ from .metrics import OUTBOX_PENDING, registry
 
 
 def metrics(request: HttpRequest) -> HttpResponse:
-    """Return metrics. Needs ``Authorization: Bearer <METRICS_TOKEN>``; off when no token is set."""
+    """Return metrics. Needs ``Authorization: Bearer <METRICS_TOKEN>``; off when no token is set.
+
+    Args:
+        request: The incoming Django request.
+
+    Returns:
+        The metrics text, or an error when the token is wrong or unset.
+    """
     token = settings.METRICS_TOKEN
     if not token:
         return HttpResponse(status=404)

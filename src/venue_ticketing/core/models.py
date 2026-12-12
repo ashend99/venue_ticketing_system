@@ -26,13 +26,21 @@ class BaseModel(models.Model):
 
 
 def validate_currency_code(value: str) -> None:
-    """Reject currency codes that are not in the supported table."""
+    """Reject currency codes that are not in the supported table.
+
+    Args:
+        value: The currency code to check.
+    """
     if not is_supported_currency(value):
         raise ValidationError(f"{value!r} is not a supported currency code.")
 
 
 def validate_time_zone(value: str) -> None:
-    """Reject names that are not IANA time zones."""
+    """Reject names that are not IANA time zones.
+
+    Args:
+        value: The time zone name to check.
+    """
     if not is_valid_time_zone(value):
         raise ValidationError(f"{value!r} is not a valid time zone name.")
 
@@ -42,6 +50,12 @@ def clean_cancellation_rules(rules: object) -> list[dict[str, int]]:
 
     Each window is ``{"hours_before": n, "percent": 0-100}`` with whole numbers. Raises
     ``ValueError`` with a plain message when something is wrong.
+
+    Args:
+        rules: The rules as sent: a list of windows.
+
+    Returns:
+        The rules as {"hours_before", "percent"} dicts, longest notice first.
     """
     if not isinstance(rules, list):
         raise ValueError("The cancellation windows must be a list.")
@@ -129,6 +143,11 @@ class TenantSettings(BaseModel):
         ]
 
     def __str__(self) -> str:
+        """Show the settings row with its tenant name.
+
+        Returns:
+            A label with the organisation's name.
+        """
         return f"Settings for {self.tenant_name}"
 
     def clean(self) -> None:
@@ -147,13 +166,21 @@ class TenantSettings(BaseModel):
 
     @classmethod
     def load(cls) -> Self:
-        """Return the settings row, creating it with defaults the first time."""
+        """Return the settings row, creating it with defaults the first time.
+
+        Returns:
+            The one settings row.
+        """
         settings, _ = cls.objects.get_or_create(singleton=True)
         return settings
 
     @property
     def currency_format(self) -> CurrencyFormat:
-        """The display format built from the saved settings."""
+        """The display format built from the saved settings.
+
+        Returns:
+            The format (symbol, separators, decimals) for this tenant.
+        """
         return CurrencyFormat(
             code=self.currency_code,
             symbol=self.currency_symbol,
@@ -164,5 +191,12 @@ class TenantSettings(BaseModel):
         )
 
     def format_amount(self, amount_minor: int) -> str:
-        """Return an amount in this tenant's currency, ready to show."""
+        """Return an amount in this tenant's currency, ready to show.
+
+        Args:
+            amount_minor: Amount in minor units.
+
+        Returns:
+            The amount as display text.
+        """
         return format_amount(amount_minor, self.currency_format)

@@ -36,12 +36,28 @@ ORDER_RELATIONS = ("contact", "occurrence__event", "occurrence__room__location")
 
 
 def can_attempt(action: str) -> type[BasePermission]:
-    """Let a request through if the action is allowed or needs approval; ``authorise`` decides."""
+    """Let a request through if the action is allowed or needs approval; ``authorise`` decides.
+
+    Args:
+        action: Permission action name, for example "order.cancel".
+
+    Returns:
+        A permission class that lets allowed and needs-approval roles in.
+    """
 
     class CanAttempt(BasePermission):
         """Refuses signed-out users and roles for whom the action is not allowed at all."""
 
         def has_permission(self, request: Request, view: APIView) -> bool:
+            """Check the signed-in user's mode for the action.
+
+            Args:
+                request: The incoming DRF request.
+                view: The view being accessed.
+
+            Returns:
+                True when the user is signed in and the action is allowed or needs approval.
+            """
             user = request.user
             return bool(user and user.is_authenticated) and mode_for(cast(User, user), action) in (
                 ALLOWED,
@@ -56,6 +72,11 @@ def authorise(user: User, action: str, approval_id: str | None) -> None:
     """Allow ``action`` now, or spend an approval for it.
 
     Call inside the action's transaction, so an action that fails does not use up the approval.
+
+    Args:
+        user: The signed-in staff user.
+        action: Permission action name, for example "order.cancel".
+        approval_id: ID of an approved request, needed when the role needs approval; spent here.
     """
     mode = mode_for(user, action)
     if mode == ALLOWED:
@@ -78,7 +99,15 @@ class StaffView(APIView):
     """Base for staff order endpoints: answers booking errors the way the buyer API does."""
 
     def handle_exception(self, exc: Exception) -> Response:
-        """Turn booking rule violations into answers the screens can act on."""
+        """Turn booking rule violations into answers the screens can act on.
+
+        Args:
+            exc: The exception raised while handling the request.
+
+        Returns:
+            A 4xx response with code and detail for booking errors; others go to the default
+            handler.
+        """
         if isinstance(exc, BookingError):
             return Response(
                 {"code": exc.code, "detail": exc.detail, "seat_keys": exc.seat_keys},
@@ -88,6 +117,14 @@ class StaffView(APIView):
 
 
 def _order(order_id: UUID) -> Order:
+    """Find an order for staff, or raise a 404 booking error.
+
+    Args:
+        order_id: Primary key of the order.
+
+    Returns:
+        The order with its related rows loaded.
+    """
     order = Order.objects.select_related(*ORDER_RELATIONS).filter(pk=order_id).first()
     if order is None:
         raise BookingError("order_not_found", "We could not find that order.", status=404)
@@ -95,7 +132,14 @@ def _order(order_id: UUID) -> Order:
 
 
 def change_data(change: SeatChange) -> dict[str, Any]:
-    """A seat change for the order page."""
+    """A seat change for the order page.
+
+    Args:
+        change: The seat change (SeatChange) concerned.
+
+    Returns:
+        A dict with the seat change's seats, difference and state.
+    """
     tenant = TenantSettings.load()
     return {
         "id": str(change.pk),
@@ -112,7 +156,14 @@ def change_data(change: SeatChange) -> dict[str, Any]:
 
 
 def refund_data(refund: Refund) -> dict[str, Any]:
-    """A refund for the order page and the staff queue."""
+    """A refund for the order page and the staff queue.
+
+    Args:
+        refund: The refund (Refund) concerned.
+
+    Returns:
+        A dict with the refund's amount, route, status and last error.
+    """
     return {
         "id": str(refund.pk),
         "order_id": str(refund.order_id),
@@ -131,7 +182,15 @@ def refund_data(refund: Refund) -> dict[str, Any]:
 
 
 def staff_order_data(order: Order) -> dict[str, Any]:
-    """An order with its tickets and seat changes."""
+    """An order with its tickets and seat changes.
+
+    Args:
+        order: The order concerned.
+
+    Returns:
+        A dict with the order, its tickets, seat changes, refunds and what can still be
+        refunded.
+    """
     return {
         **order_data(order),
         "marketing_consent": order.marketing_consent,
@@ -150,7 +209,14 @@ class OrderListView(StaffView):
 
     @extend_schema(operation_id="admin_orders_list", responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """The latest 50 orders, or those matching ``q``."""
+        """The latest 50 orders, or those matching ``q``.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            A list of order summaries.
+        """
         orders = Order.objects.select_related(*ORDER_RELATIONS)
         query = request.query_params.get("q", "").strip()
         if query:
@@ -182,7 +248,15 @@ class OrderAdminView(StaffView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, order_id: UUID) -> Response:
-        """Return the order."""
+        """Return the order.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order.
+
+        Returns:
+            The order with its tickets, changes and refunds.
+        """
         return Response(staff_order_data(_order(order_id)))
 
 
@@ -193,7 +267,15 @@ class ResendAdminView(StaffView):
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Resend the confirmation, and record that staff did."""
+        """Resend the confirmation, and record that staff did.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order.
+
+        Returns:
+            A response saying the email was sent again.
+        """
         user = cast(User, request.user)
         with transaction.atomic():
             authorise(user, "order.resend", request.data.get("approval_id"))
@@ -221,7 +303,15 @@ class ContactAdminView(StaffView):
 
     @extend_schema(request=ContactInput, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request, order_id: UUID) -> Response:
-        """Change the email, then send the new tickets and tell the old address."""
+        """Change the email, then send the new tickets and tell the old address.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order.
+
+        Returns:
+            The order with its corrected email.
+        """
         data = ContactInput(data=request.data)
         data.is_valid(raise_exception=True)
         user = cast(User, request.user)
@@ -236,6 +326,14 @@ class ContactAdminView(StaffView):
 
 
 def _text(value: Any) -> str | None:
+    """Turn an optional request value into text or None.
+
+    Args:
+        value: The raw value from the request body.
+
+    Returns:
+        The value as text, or None when it is empty.
+    """
     return str(value) if value else None
 
 
@@ -259,7 +357,15 @@ class SeatChangeAdminView(StaffView):
 
     @extend_schema(request=SeatChangeInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Hold the new seat, settle any difference, swap."""
+        """Hold the new seat, settle any difference, swap.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order.
+
+        Returns:
+            201 with the order and the state of any payment link.
+        """
         data = SeatChangeInput(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
@@ -282,7 +388,15 @@ class SeatChangeAdminView(StaffView):
 
 
 def _send_link(order: Order, change: SeatChange) -> dict[str, str]:
-    """Create the payment link for the difference and email it to the buyer."""
+    """Create the payment link for the difference and email it to the buyer.
+
+    Args:
+        order: The order being changed.
+        change: The seat change waiting for payment of the difference.
+
+    Returns:
+        A dict with the payment link state ("sent" or "unavailable").
+    """
     try:
         url = payments.start_change_checkout(
             change.pk, f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}"

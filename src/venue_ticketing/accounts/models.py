@@ -15,7 +15,17 @@ class UserManager(BaseUserManager["User"]):
     """Creates staff users. There is no public sign-up: staff are invited or created by command."""
 
     def create_user(self, email: str, password: str | None, role: Any, **extra: Any) -> "User":
-        """Create a user with a normalised, lower-case email and a hashed password."""
+        """Create a user with a normalised, lower-case email and a hashed password.
+
+        Args:
+            email: Sign-in email; stored in lower case.
+            password: Plain password; stored hashed.
+            role: The user's role.
+            extra: Other user fields to set.
+
+        Returns:
+            The saved user.
+        """
         if not email:
             raise ValueError("An email address is required.")
         user = self.model(email=self.normalize_email(email).lower(), role=role, **extra)
@@ -43,20 +53,40 @@ class User(BaseModel, AbstractBaseUser):
     REQUIRED_FIELDS: ClassVar[list[str]] = []
 
     def __str__(self) -> str:
+        """Show the user as their email.
+
+        Returns:
+            The user's email.
+        """
         return self.email
 
     @property
     def second_step_required(self) -> bool:
-        """True when the user's role demands the second sign-in step."""
+        """True when the user's role demands the second sign-in step.
+
+        Returns:
+            True when the role demands it.
+        """
         return bool(self.role.requires_second_step)
 
     def is_locked(self, now: datetime | None = None) -> bool:
-        """Return True while the account is locked after too many failed sign-ins."""
+        """Return True while the account is locked after too many failed sign-ins.
+
+        Args:
+            now: The current time; passed in by tests, otherwise read from the clock.
+
+        Returns:
+            True while the lock is in force.
+        """
         moment = now or timezone.now()
         return self.locked_until is not None and self.locked_until > moment
 
     def register_failed_login(self, now: datetime | None = None) -> None:
-        """Count a failed sign-in and lock the account once the limit is reached."""
+        """Count a failed sign-in and lock the account once the limit is reached.
+
+        Args:
+            now: The current time.
+        """
         moment = now or timezone.now()
         self.failed_login_count += 1
         if self.failed_login_count >= settings.AUTH_MAX_FAILED_ATTEMPTS:
@@ -85,11 +115,20 @@ class TotpDevice(BaseModel):
     last_used_step = models.BigIntegerField(null=True, blank=True)
 
     def __str__(self) -> str:
+        """Show the device with its owner.
+
+        Returns:
+            A label naming the user.
+        """
         return f"Authenticator for {self.user.email}"
 
     @property
     def is_confirmed(self) -> bool:
-        """True once the user has proven the app works."""
+        """True once the user has proven the app works.
+
+        Returns:
+            True when the setup was confirmed.
+        """
         return self.confirmed_at is not None
 
 
@@ -101,6 +140,11 @@ class RecoveryCode(BaseModel):
     used_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self) -> str:
+        """Show the code with its owner.
+
+        Returns:
+            A label naming the user.
+        """
         return f"Recovery code for {self.user.email}"
 
 
@@ -122,4 +166,9 @@ class Invitation(BaseModel):
     accepted_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self) -> str:
+        """Show the invitation with its email.
+
+        Returns:
+            A label naming the invited email.
+        """
         return f"Invitation for {self.email}"

@@ -33,9 +33,17 @@ REFERENCE_LENGTH = 8
 class BookingError(Exception):
     """A booking rule was broken. ``code`` is what the frontend acts on."""
 
-    def __init__(  # noqa: D107
+    def __init__(
         self, code: str, detail: str, seat_keys: Iterable[str] = (), status: int = 400
     ) -> None:
+        """Create an error carrying a code, a message and the seats involved.
+
+        Args:
+            code: Short machine-readable error code the frontend can act on.
+            detail: Plain-language message for the person using the site.
+            seat_keys: Keys of the seats concerned (for example "A1").
+            status: HTTP status to answer with.
+        """
         super().__init__(detail)
         self.code = code
         self.detail = detail
@@ -44,7 +52,14 @@ class BookingError(Exception):
 
 
 def hash_token(token: str) -> str:
-    """Tokens are stored only as hashes."""
+    """Tokens are stored only as hashes.
+
+    Args:
+        token: The raw token to hash.
+
+    Returns:
+        The hex SHA-256 digest of the token.
+    """
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -55,7 +70,15 @@ def _set_lock_timeout() -> None:
 
 
 def seat_is_free(row: OccurrenceSeat, now: datetime) -> bool:
-    """Free to hold: available, or held with an expiry already in the past."""
+    """Free to hold: available, or held with an expiry already in the past.
+
+    Args:
+        row: The seat row of this showing (OccurrenceSeat) being checked or changed.
+        now: The moment to judge a hold's expiry against.
+
+    Returns:
+        True when the seat can be held.
+    """
     if row.status == OccurrenceSeat.AVAILABLE:
         return True
     return (
@@ -64,6 +87,11 @@ def seat_is_free(row: OccurrenceSeat, now: datetime) -> bool:
 
 
 def _clear(row: OccurrenceSeat) -> None:
+    """Put a seat back to available and drop its hold fields.
+
+    Args:
+        row: The seat row of this showing (OccurrenceSeat) being checked or changed.
+    """
     row.status = OccurrenceSeat.AVAILABLE
     row.hold_id = None
     row.held_until = None
@@ -81,7 +109,15 @@ class Quote:
 
 
 def quote(occurrence: Occurrence, seat_keys: list[str]) -> Quote:
-    """The price of these seats, using the same prices a hold would lock."""
+    """The price of these seats, using the same prices a hold would lock.
+
+    Args:
+        occurrence: The showing (occurrence) concerned.
+        seat_keys: Keys of the seats concerned (for example "A1").
+
+    Returns:
+        A quote with each seat's price and the total.
+    """
     if len(set(seat_keys)) != len(seat_keys):
         raise BookingError("duplicate_seats", "A seat was chosen twice.")
     rows = OccurrenceSeat.objects.filter(
@@ -105,6 +141,11 @@ def quote(occurrence: Occurrence, seat_keys: list[str]) -> Quote:
 
 
 def _release_locked(hold: Hold) -> None:
+    """Free the seats of a hold and mark the hold released.
+
+    Args:
+        hold: The active hold to release (caller already holds the row lock).
+    """
     OccurrenceSeat.objects.filter(hold_id=hold.pk, status=OccurrenceSeat.HELD).update(
         status=OccurrenceSeat.AVAILABLE, hold_id=None, held_until=None
     )
@@ -116,7 +157,17 @@ def _release_locked(hold: Hold) -> None:
 def create_hold(
     guest_id: UUID, occurrence_id: UUID, seat_keys: list[str], now: datetime | None = None
 ) -> Hold:
-    """Hold seats for a guest: all or nothing, and a new hold replaces the guest's old one."""
+    """Hold seats for a guest: all or nothing, and a new hold replaces the guest's old one.
+
+    Args:
+        guest_id: ID from the buyer's anonymous guest cookie.
+        occurrence_id: Primary key of the showing (occurrence).
+        seat_keys: Keys of the seats concerned (for example "A1").
+        now: Current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The new active hold.
+    """
     _set_lock_timeout()
     now = now or db_now()
     settings = TenantSettings.load()
@@ -184,14 +235,27 @@ def create_hold(
 
 
 def active_hold(guest_id: UUID, now: datetime | None = None) -> Hold | None:
-    """The guest's hold, if it is still running."""
+    """The guest's hold, if it is still running.
+
+    Args:
+        guest_id: ID from the buyer's anonymous guest cookie.
+        now: The moment to judge expiry against.
+
+    Returns:
+        The guest's running hold, or None.
+    """
     now = now or db_now()
     return Hold.objects.filter(guest_id=guest_id, status=Hold.ACTIVE, expires_at__gt=now).first()
 
 
 @transaction.atomic
 def release_hold(hold_id: UUID, guest_id: UUID) -> None:
-    """Give the seats back early. Only the guest who holds them can."""
+    """Give the seats back early. Only the guest who holds them can.
+
+    Args:
+        hold_id: Primary key of the hold to release.
+        guest_id: ID of the guest who owns it; anyone else is refused.
+    """
     _set_lock_timeout()
     hold = Hold.objects.select_for_update().filter(pk=hold_id, guest_id=guest_id).first()
     if hold is None:
@@ -204,6 +268,11 @@ def release_hold(hold_id: UUID, guest_id: UUID) -> None:
 
 
 def _new_reference() -> str:
+    """Make a short random reference that is not taken yet.
+
+    Returns:
+        A reference code not used by any other order.
+    """
     while True:
         code = "".join(secrets.choice(REFERENCE_ALPHABET) for _ in range(REFERENCE_LENGTH))
         if not Order.objects.filter(reference=code).exists():  # pragma: no branch
@@ -220,7 +289,20 @@ def create_order(
     marketing_consent: bool = False,
     now: datetime | None = None,
 ) -> tuple[Order, str]:
-    """Turn a hold into an order. No outside calls. Returns the order and its link token."""
+    """Turn a hold into an order. No outside calls. Returns the order and its link token.
+
+    Args:
+        guest_id: ID from the buyer's anonymous guest cookie.
+        hold_id: Primary key of the hold.
+        email: Buyer's email address.
+        name: Buyer's name, may be empty.
+        terms_accepted: Whether the buyer ticked the terms box.
+        marketing_consent: Whether the buyer agreed to marketing email.
+        now: Current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The new order and its plain access token (only its hash is stored).
+    """
     _set_lock_timeout()
     now = now or db_now()
     settings = TenantSettings.load()
@@ -315,9 +397,17 @@ SEATS_GONE = "seats_gone"
 def finalise_paid_order(order_id: UUID, now: datetime | None = None) -> str:
     """Mark an order paid and its seats sold, create tickets, and write the ``order.paid`` event.
 
-    Late-payment rule: if the seats are still held by this order, or are free and in service,
-    they are sold even if the hold technically expired. Otherwise nothing is sold and the caller
-    refunds the buyer. Safe to call twice.
+    Late-payment rule: if the seats are still held by this order, or are free and in service, they
+    are sold even if the hold technically expired. Otherwise nothing is sold and the caller refunds
+    the buyer. Safe to call twice.
+
+    Args:
+        order_id: Primary key of the order.
+        now: Current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        PAID_NOW, ALREADY_PAID or SEATS_GONE; on SEATS_GONE nothing is sold and the caller
+        refunds.
     """
     _set_lock_timeout()
     now = now or db_now()
@@ -341,6 +431,14 @@ def finalise_paid_order(order_id: UUID, now: datetime | None = None) -> str:
     }
 
     def sellable(row: OccurrenceSeat) -> bool:
+        """Say whether one seat of the order can still be sold.
+
+        Args:
+            row: The seat row of the showing to check.
+
+        Returns:
+            True when the order may still take this seat.
+        """
         if row.status == OccurrenceSeat.HELD and row.hold_id == order.hold_id:
             return True
         return seat_is_free(row, now) and row.seat.service_status == Seat.IN_SERVICE
@@ -371,7 +469,14 @@ def finalise_paid_order(order_id: UUID, now: datetime | None = None) -> str:
 
 
 def expire_orders(now: datetime | None = None) -> int:
-    """Expire unpaid orders past their payment window and free their seats."""
+    """Expire unpaid orders past their payment window and free their seats.
+
+    Args:
+        now: The moment to judge payment windows against.
+
+    Returns:
+        Number of orders expired.
+    """
     now = now or db_now()
     count = 0
     for order_id in list(
@@ -393,7 +498,14 @@ def expire_orders(now: datetime | None = None) -> int:
 
 
 def expire_holds(now: datetime | None = None) -> int:
-    """Tidy up active holds whose time has run out. Housekeeping only."""
+    """Tidy up active holds whose time has run out. Housekeeping only.
+
+    Args:
+        now: The moment to judge expiry against.
+
+    Returns:
+        Number of holds tidied up.
+    """
     now = now or db_now()
     count = 0
     for hold in Hold.objects.filter(status=Hold.ACTIVE, expires_at__lte=now):

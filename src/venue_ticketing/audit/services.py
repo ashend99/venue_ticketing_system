@@ -18,8 +18,18 @@ def record(
 ) -> AuditEntry:
     """Record that ``actor`` did ``action``.
 
-    Call this inside the same database transaction as the change itself, so the log can never
-    show something that was rolled back, or miss something that was kept.
+    Call this inside the same database transaction as the change itself, so the log can never show
+    something that was rolled back, or miss something that was kept.
+
+    Args:
+        actor: The staff user who did it, or None for the system.
+        action: A dotted action name such as "order.cancelled".
+        summary: One plain sentence saying what happened.
+        target: The object it happened to, or None.
+        details: Extra JSON-safe details.
+
+    Returns:
+        The saved audit entry.
     """
     return AuditEntry.objects.create(
         actor=actor,

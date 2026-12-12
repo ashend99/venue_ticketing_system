@@ -19,6 +19,11 @@ from .services import SetupError
 
 
 def _state() -> dict[str, Any]:
+    """Build the setup answer.
+
+    Returns:
+        A dict with the live flag, checklist items and editable settings.
+    """
     settings = TenantSettings.load()
     return {
         "live": settings.went_live_at is not None,
@@ -44,12 +49,26 @@ class SetupView(APIView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """Return the checklist."""
+        """Return the checklist.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The checklist and settings.
+        """
         return Response(_state())
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request) -> Response:
-        """Change organisation settings."""
+        """Change organisation settings.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The checklist and settings after the change.
+        """
         # A DictField refuses anything that is not an object, with a clean 400.
         values = serializers.DictField().run_validation(request.data)
         _, error = guarded(
@@ -65,6 +84,13 @@ class GoLiveView(APIView):
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request) -> Response:
-        """Go live, or say what is still open."""
+        """Go live, or say what is still open.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The new state, or the steps still open.
+        """
         _, error = guarded(lambda: services.go_live(cast(User, request.user)), (SetupError,))
         return error or Response(_state())

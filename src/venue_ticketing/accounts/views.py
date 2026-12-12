@@ -34,18 +34,35 @@ PENDING_MESSAGE = "Sign in with your password first."
 
 
 def _remember_pending(request: Request, user: User) -> None:
-    """Remember in the session that this user passed the password check."""
+    """Remember in the session that this user passed the password check.
+
+    Args:
+        request: The incoming DRF request.
+        user: The user who passed the password check.
+    """
     request.session[PENDING_USER_KEY] = str(user.pk)
     request.session[PENDING_TIME_KEY] = timezone.now().timestamp()
 
 
 def _forget_pending(request: Request) -> None:
+    """Clear the half-finished sign-in from the session.
+
+    Args:
+        request: The incoming DRF request.
+    """
     request.session.pop(PENDING_USER_KEY, None)
     request.session.pop(PENDING_TIME_KEY, None)
 
 
 def _pending_user(request: Request) -> User | None:
-    """Return the user who passed the password check a moment ago, if any."""
+    """Return the user who passed the password check a moment ago, if any.
+
+    Args:
+        request: The incoming DRF request.
+
+    Returns:
+        The user, or None when none is pending or the time ran out.
+    """
     user_id = request.session.get(PENDING_USER_KEY)
     started = request.session.get(PENDING_TIME_KEY)
     if not user_id or started is None:
@@ -57,14 +74,29 @@ def _pending_user(request: Request) -> User | None:
 
 
 def _acting_user(request: Request) -> User | None:
-    """The signed-in user, or the user waiting to finish the second step."""
+    """The signed-in user, or the user waiting to finish the second step.
+
+    Args:
+        request: The incoming DRF request.
+
+    Returns:
+        The user, or None.
+    """
     if request.user.is_authenticated:
         return request.user
     return _pending_user(request)
 
 
 def _sign_in(request: Request, user: User) -> Response:
-    """Complete the sign-in and start a fresh session."""
+    """Complete the sign-in and start a fresh session.
+
+    Args:
+        request: The incoming DRF request.
+        user: The user to sign in.
+
+    Returns:
+        The signed-in user's data.
+    """
     _forget_pending(request)
     login(request._request, user, backend="django.contrib.auth.backends.ModelBackend")
     return Response({"status": "ok", "user": UserSerializer(user).data})
@@ -81,7 +113,14 @@ class CsrfView(APIView):
 
     @extend_schema(responses={204: OpenApiResponse(description="Cookie set")})
     def get(self, request: Request) -> Response:
-        """Set the cookie and return nothing."""
+        """Set the cookie and return nothing.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            An empty 204 response with the CSRF cookie set.
+        """
         get_token(request._request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -99,7 +138,14 @@ class LoginView(APIView):
         responses={200: LoginResponseSerializer, 401: OpenApiResponse(description="Rejected")},
     )
     def post(self, request: Request) -> Response:
-        """Check the password. Accounts with a second step are not signed in yet."""
+        """Check the password. Accounts with a second step are not signed in yet.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The user's data, or a note that a second step is needed.
+        """
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -128,7 +174,14 @@ class LogoutView(APIView):
 
     @extend_schema(request=None, responses={204: OpenApiResponse(description="Signed out")})
     def post(self, request: Request) -> Response:
-        """End the session."""
+        """End the session.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            An empty 204 response.
+        """
         logout(request._request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -140,7 +193,14 @@ class MeView(APIView):
 
     @extend_schema(responses=UserSerializer)
     def get(self, request: Request) -> Response:
-        """Return the signed-in user."""
+        """Return the signed-in user.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The signed-in user with their role and permissions.
+        """
         return Response(UserSerializer(cast(User, request.user)).data)
 
 
@@ -157,7 +217,14 @@ class SecondStepView(APIView):
         responses={200: LoginResponseSerializer, 401: OpenApiResponse(description="Rejected")},
     )
     def post(self, request: Request) -> Response:
-        """Check the code and sign the user in."""
+        """Check the code and sign the user in.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The signed-in user's data.
+        """
         serializer = CodeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = _pending_user(request)
@@ -183,7 +250,14 @@ class TotpSetupView(APIView):
 
     @extend_schema(request=None, responses={200: EnrolmentSerializer})
     def post(self, request: Request) -> Response:
-        """Return the secret and the link for the authenticator app."""
+        """Return the secret and the link for the authenticator app.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The authenticator secret and the link to add it.
+        """
         user = _acting_user(request)
         if user is None:
             return Response({"detail": PENDING_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
@@ -203,7 +277,14 @@ class TotpConfirmView(APIView):
 
     @extend_schema(request=CodeSerializer, responses={200: RecoveryCodesSerializer})
     def post(self, request: Request) -> Response:
-        """Confirm the setup and, for someone still signing in, finish signing in."""
+        """Confirm the setup and, for someone still signing in, finish signing in.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            A response saying the setup is confirmed, with the user when sign-in finished.
+        """
         serializer = CodeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         signed_in = request.user.is_authenticated
@@ -234,7 +315,14 @@ class AcceptInvitationView(APIView):
         responses={201: OpenApiResponse(description="Account created; now sign in")},
     )
     def post(self, request: Request) -> Response:
-        """Create the account. The new user signs in afterwards in the usual way."""
+        """Create the account. The new user signs in afterwards in the usual way.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            201 with the new user.
+        """
         serializer = AcceptInvitationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data

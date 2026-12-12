@@ -22,6 +22,14 @@ def authenticate_password(email: str, password: str, now: datetime | None = None
     """Check an email and password and return the user, or raise ``InvalidCredentials``.
 
     Failed attempts are counted and lock the account for a while (see ``AUTH_*`` settings).
+
+    Args:
+        email: The email typed at sign-in.
+        password: The plain password typed.
+        now: The current time; passed in by tests.
+
+    Returns:
+        The signed-in user.
     """
     user = User.objects.filter(email=email.strip().lower()).first()
     if user is None:

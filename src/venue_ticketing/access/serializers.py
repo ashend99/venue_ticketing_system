@@ -46,11 +46,25 @@ class RoleSerializer(serializers.ModelSerializer[Role]):
         read_only_fields = fields
 
     def get_user_count(self, role: Role) -> int:
-        """How many staff have this role."""
+        """How many staff have this role.
+
+        Args:
+            role: The role being serialised.
+
+        Returns:
+            Number of staff with the role.
+        """
         return role.users.count()
 
     def get_permissions(self, role: Role) -> dict[str, dict[str, Any]]:
-        """Each action's mode, platform default, and whether the tenant changed it."""
+        """Each action's mode, platform default, and whether the tenant changed it.
+
+        Args:
+            role: The role being serialised.
+
+        Returns:
+            A map of action key to its mode, default and changed flag.
+        """
         cells = {}
         for action, mode in permissions_of(role).items():
             default = default_mode(role, action)

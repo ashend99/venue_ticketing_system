@@ -24,7 +24,14 @@ class InvalidInvitationError(Exception):
 
 
 def _hash_token(token: str) -> str:
-    """Hash the secret link value. It is long and random, so plain SHA-256 is enough."""
+    """Hash the secret link value. It is long and random, so plain SHA-256 is enough.
+
+    Args:
+        token: The secret value from the emailed link.
+
+    Returns:
+        The SHA-256 hash that is stored.
+    """
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -39,6 +46,17 @@ def create_invitation(
     """Create an invitation and return it with the secret token to put in the emailed link.
 
     An older unused invitation for the same email is withdrawn, so only the newest link works.
+
+    Args:
+        email: Email address to invite.
+        role: Role the new person will have.
+        name: The person's name, may be empty.
+        invited_by: The staff user inviting them.
+        now: The current time.
+        days: How many days the invitation stays valid.
+
+    Returns:
+        The invitation and the plain token for the link.
     """
     moment = now or timezone.now()
     clean_email = email.strip().lower()
@@ -65,8 +83,17 @@ def accept_invitation(
 ) -> User:
     """Turn a valid invitation into a staff account with the chosen password.
 
-    Raises ``InvalidInvitationError`` for a bad link and ``ValidationError`` (from Django's
-    password rules) for a weak password. The invitation is used up in the same transaction.
+    Raises ``InvalidInvitationError`` for a bad link and ``ValidationError`` (from Django's password
+    rules) for a weak password. The invitation is used up in the same transaction.
+
+    Args:
+        token: The secret value from the emailed link.
+        password: The password the person chose.
+        name: Their name, if given.
+        now: The current time.
+
+    Returns:
+        The new staff account.
     """
     moment = now or timezone.now()
     invitation = (

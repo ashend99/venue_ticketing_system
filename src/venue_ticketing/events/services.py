@@ -23,7 +23,12 @@ BATCH_SIZE = 100
 
 
 def subscribe(event_type: str, handler: Handler) -> None:
-    """Register a function to run for every event of this type."""
+    """Register a function to run for every event of this type.
+
+    Args:
+        event_type: The event type name, for example "order.paid".
+        handler: Function called with each event of that type.
+    """
     _handlers[event_type].append(handler)
 
 
@@ -33,15 +38,29 @@ def clear_handlers() -> None:
 
 
 def emit(event_type: str, payload: dict[str, Any] | None = None) -> OutboxEvent:
-    """Save an event. Call it inside the transaction of the change that caused it."""
+    """Save an event. Call it inside the transaction of the change that caused it.
+
+    Args:
+        event_type: The event type name, for example "order.paid".
+        payload: JSON-safe details of the event.
+
+    Returns:
+        The saved outbox event.
+    """
     return OutboxEvent.objects.create(type=event_type, payload=payload or {})
 
 
 def publish_pending(now: datetime | None = None) -> int:
     """Deliver events that are waiting. Returns how many were delivered.
 
-    Each event is handled on its own, so one failing handler never blocks the others. A failed
-    event stays waiting and is retried the next time, up to ``MAX_ATTEMPTS`` times.
+    Each event is handled on its own, so one failing handler never blocks the others. A failed event
+    stays waiting and is retried the next time, up to ``MAX_ATTEMPTS`` times.
+
+    Args:
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        Number of events delivered.
     """
     now = now or timezone.now()
     delivered = 0

@@ -29,12 +29,26 @@ class UserSerializer(serializers.ModelSerializer[User]):
 
     @extend_schema_field(serializers.DictField(child=serializers.CharField()))
     def get_role(self, user: User) -> dict[str, str]:
-        """The role's key and name."""
+        """The role's key and name.
+
+        Args:
+            user: The user being serialised.
+
+        Returns:
+            The role's key and name.
+        """
         return {"key": user.role.key, "name": user.role.name}
 
     @extend_schema_field(serializers.DictField(child=serializers.CharField()))
     def get_permissions(self, user: User) -> dict[str, str]:
-        """Every action with its mode: allowed, needs_approval or not_allowed."""
+        """Every action with its mode: allowed, needs_approval or not_allowed.
+
+        Args:
+            user: The user being serialised.
+
+        Returns:
+            A map of action key to mode.
+        """
         return permissions_of(user.role)
 
 

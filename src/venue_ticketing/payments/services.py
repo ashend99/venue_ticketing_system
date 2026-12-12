@@ -25,8 +25,16 @@ class PaymentUnavailableError(Exception):
 def start_checkout(order_id: UUID, return_url: str, now: datetime | None = None) -> str:
     """Create a hosted payment session for an unpaid order and return its address.
 
-    The order was committed first, so a provider failure never loses it. Only a successful
-    call makes a Payment and uses up an attempt.
+    The order was committed first, so a provider failure never loses it. Only a successful call
+    makes a Payment and uses up an attempt.
+
+    Args:
+        order_id: Primary key of the order.
+        return_url: Where the provider sends the buyer after paying.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The provider's checkout page address.
     """
     now = now or db_now()
     order = Order.objects.get(pk=order_id)
@@ -61,15 +69,26 @@ def start_checkout(order_id: UUID, return_url: str, now: datetime | None = None)
 
 
 def finalise_free_order(order_id: UUID, now: datetime | None = None) -> str:
-    """A zero-price order skips the provider and is finalised directly."""
+    """A zero-price order skips the provider and is finalised directly.
+
+    Args:
+        order_id: Primary key of the order.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The result of finalising: PAID_NOW, ALREADY_PAID or SEATS_GONE.
+    """
     return booking.finalise_paid_order(order_id, now)
 
 
 def _refund_late_payment(payment: Payment) -> None:
     """The buyer paid but got nothing: send the money back (a purchase-error refund).
 
-    The refund is saved first. If the provider fails, it is retried later and then queued for
-    staff, so the order is never left half done.
+    The refund is saved first. If the provider fails, it is retried later and then queued for staff,
+    so the order is never left half done.
+
+    Args:
+        payment: The payment that arrived too late to be used.
     """
     refunds.refund_purchase_error(payment, "Paid, but the seats were no longer available.")
 
@@ -78,6 +97,15 @@ def handle_event(event: ProviderEvent, provider_name: str, now: datetime | None 
     """Process a verified notification. Returns what happened, for the log and tests.
 
     A repeat of an event already seen does nothing. A wrong amount or currency sells nothing.
+
+    Args:
+        event: The verified provider event.
+        provider_name: Name of the provider that sent it, kept with the event for the record.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        What happened: duplicate, unknown_session, failed, ignored, amount_mismatch, or the
+        outcome of finishing the order.
     """
     try:
         with transaction.atomic():
@@ -111,7 +139,15 @@ def handle_event(event: ProviderEvent, provider_name: str, now: datetime | None 
 
 
 def start_change_checkout(change_id: UUID, return_url: str) -> str:
-    """Create a payment link for the price difference of a seat change."""
+    """Create a payment link for the price difference of a seat change.
+
+    Args:
+        change_id: Primary key of the seat change.
+        return_url: Where the provider sends the buyer after paying.
+
+    Returns:
+        The provider's checkout page address.
+    """
     change = SeatChange.objects.select_related("order").get(pk=change_id)
     if change.status != SeatChange.WAITING or change.difference_minor <= 0:
         raise booking.BookingError(
@@ -140,7 +176,15 @@ def start_change_checkout(change_id: UUID, return_url: str) -> str:
 
 
 def _handle_change_payment(payment: Payment, now: datetime | None) -> str:
-    """A paid seat-change link: finish the swap, or refund the extra payment."""
+    """A paid seat-change link: finish the swap, or refund the extra payment.
+
+    Args:
+        payment: The payment concerned.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        What happened to the seat change after payment.
+    """
     result = corrections.complete_paid_change(payment.seat_change_id, now)  # type: ignore[arg-type]
     if result == corrections.SEAT_GONE:
         _refund_late_payment(payment)

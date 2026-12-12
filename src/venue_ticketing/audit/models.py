@@ -34,14 +34,32 @@ class AuditEntry(BaseModel):
         indexes = [models.Index(fields=["target_type", "target_id"])]
 
     def __str__(self) -> str:
+        """Show the entry as action and summary.
+
+        Returns:
+            The action and its summary.
+        """
         return f"{self.action}: {self.summary}"
 
     def save(self, *args: Any, **kwargs: Any) -> None:
-        """Allow creating an entry, never changing one."""
+        """Allow creating an entry, never changing one.
+
+        Args:
+            args: Extra positional arguments, passed on unchanged.
+            kwargs: Extra keyword arguments, passed on unchanged.
+        """
         if not self._state.adding:
             raise AuditImmutableError("Audit entries cannot be changed.")
         super().save(*args, **kwargs)
 
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
-        """Audit entries cannot be deleted."""
+        """Audit entries cannot be deleted.
+
+        Args:
+            args: Extra positional arguments, passed on unchanged.
+            kwargs: Extra keyword arguments, passed on unchanged.
+
+        Returns:
+            Never returns; always raises.
+        """
         raise AuditImmutableError("Audit entries cannot be deleted.")

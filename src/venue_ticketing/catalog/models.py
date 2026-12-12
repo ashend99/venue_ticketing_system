@@ -40,6 +40,11 @@ class Event(BaseModel):
         ordering = ["name"]
 
     def __str__(self) -> str:
+        """Show the event as its name.
+
+        Returns:
+            The event's name.
+        """
         return self.name
 
 
@@ -64,6 +69,11 @@ class PriceTier(BaseModel):
         ]
 
     def __str__(self) -> str:
+        """Show the tier as its name.
+
+        Returns:
+            The tier's name.
+        """
         return self.name
 
 
@@ -137,6 +147,11 @@ class Occurrence(BaseModel):
         ]
 
     def __str__(self) -> str:
+        """Show the showing as event name and start time.
+
+        Returns:
+            The event name with the start date and time.
+        """
         return f"{self.event.name} at {self.starts_at:%Y-%m-%d %H:%M}"
 
 

@@ -39,13 +39,27 @@ _PAID_OUT = [Refund.SUCCEEDED, Refund.MANUAL]
 
 
 def _taken(payment: Payment) -> int:
-    """How much of a payment is already refunded or promised back."""
+    """How much of a payment is already refunded or promised back.
+
+    Args:
+        payment: The payment to check.
+
+    Returns:
+        Minor units already refunded or promised back.
+    """
     total = payment.refunds.filter(status__in=_COUNTED).aggregate(total=Sum("amount_minor"))
     return int(total["total"] or 0)
 
 
 def refundable_left(order_id: UUID) -> int:
-    """What can still go back to this buyer: what they paid by the provider, minus refunds."""
+    """What can still go back to this buyer: what they paid by the provider, minus refunds.
+
+    Args:
+        order_id: Primary key of the order.
+
+    Returns:
+        Minor units that can still be refunded.
+    """
     payments = Payment.objects.filter(
         order_id=order_id, status__in=[Payment.SUCCEEDED, Payment.REFUNDED]
     )
@@ -53,7 +67,13 @@ def refundable_left(order_id: UUID) -> int:
 
 
 def _attribute(order: Order, seat_keys: Iterable[str], amount: int) -> None:
-    """Count a refund against the seats it is for, so each seat is refunded at most once."""
+    """Count a refund against the seats it is for, so each seat is refunded at most once.
+
+    Args:
+        order: The order whose seats the refund is counted against.
+        seat_keys: Seats the refund is for; empty means spread over the open seats.
+        amount: Refund amount in minor units.
+    """
     left = amount
     for item in OrderItem.objects.select_for_update().filter(order=order, seat_key__in=seat_keys):
         add = min(left, item.price_minor - item.refunded_minor)
@@ -77,6 +97,19 @@ def create_refunds(
 
     Refused with no route, a zero amount, or more than was paid. The order is locked, so two
     requests at once cannot together refund more than the buyer paid.
+
+    Args:
+        order_id: Primary key of the order.
+        amount_minor: Total to refund in minor units.
+        route: How the refund is classed: purchase_error, staff, postponement_offer or
+            site_policy.
+        actor: The staff user behind the refund, or None when the system or a buyer did it.
+        reason: Why the money goes back.
+        seat_keys: Seats the refund is for (may be empty).
+        approval_id: ID of the approval spent for this refund, or None.
+
+    Returns:
+        The refund rows saved, one per payment drawn on.
     """
     if route not in {value for value, _ in Refund.ROUTES}:
         raise BookingError("refund_route_required", "A refund needs a reason route.")
@@ -125,7 +158,11 @@ def create_refunds(
 
 
 def _settle(refund: Refund) -> None:
-    """After money went back: mark the payment refunded once all of it is."""
+    """After money went back: mark the payment refunded once all of it is.
+
+    Args:
+        refund: The refund that just succeeded.
+    """
     payment = Payment.objects.select_for_update().get(pk=refund.payment_id)
     paid_out = payment.refunds.filter(status__in=_PAID_OUT).aggregate(t=Sum("amount_minor"))["t"]
     reference = refund.provider_reference or refund.manual_reference
@@ -139,6 +176,13 @@ def process_refund(refund_id: UUID) -> str:
     """Send one refund to the provider. Safe to call again: a finished refund is left alone.
 
     Returns the refund's status afterwards, or ``busy`` if another worker has it right now.
+
+    Args:
+        refund_id: Primary key of the refund.
+
+    Returns:
+        The refund's status afterwards (succeeded, failed, needs_staff, or busy when another
+        worker has it).
     """
     with transaction.atomic():
         refund = (
@@ -179,12 +223,23 @@ def process_refund(refund_id: UUID) -> str:
 
 
 def process_all(refunds: Iterable[Refund]) -> list[str]:
-    """Send each refund and return the statuses, in order."""
+    """Send each refund and return the statuses, in order.
+
+    Args:
+        refunds: The refunds to send.
+
+    Returns:
+        The statuses, in the same order as the refunds.
+    """
     return [process_refund(refund.pk) for refund in refunds]
 
 
 def retry_due() -> int:
-    """Housekeeping: send refunds that were saved but not sent, or that failed and can retry."""
+    """Housekeeping: send refunds that were saved but not sent, or that failed and can retry.
+
+    Returns:
+        Number of refunds sent or retried.
+    """
     ids = list(
         Refund.objects.filter(status__in=[Refund.PENDING, Refund.FAILED]).values_list(
             "pk", flat=True
@@ -196,7 +251,15 @@ def retry_due() -> int:
 
 
 def refund_purchase_error(payment: Payment, reason: str) -> list[Refund]:
-    """Give back a payment that bought nothing (no seat left, or an extra payment). Automatic."""
+    """Give back a payment that bought nothing (no seat left, or an extra payment). Automatic.
+
+    Args:
+        payment: The payment (provider-collected money) concerned.
+        reason: Why the money goes back.
+
+    Returns:
+        The refunds saved and sent.
+    """
     try:
         made = create_refunds(
             payment.order_id, payment.amount_minor, Refund.PURCHASE_ERROR, reason=reason
@@ -212,7 +275,11 @@ def refund_purchase_error(payment: Payment, reason: str) -> list[Refund]:
 
 
 def queue() -> list[Refund]:
-    """Refunds that need a person: the provider keeps refusing them."""
+    """Refunds that need a person: the provider keeps refusing them.
+
+    Returns:
+        The refunds waiting for staff, oldest first.
+    """
     return list(
         Refund.objects.filter(status__in=[Refund.FAILED, Refund.NEEDS_STAFF]).select_related(
             "order__contact"
@@ -221,7 +288,15 @@ def queue() -> list[Refund]:
 
 
 def retry_by_staff(refund_id: UUID, actor: User) -> str:
-    """Try a stuck refund again, with a fresh set of attempts."""
+    """Try a stuck refund again, with a fresh set of attempts.
+
+    Args:
+        refund_id: Primary key of the refund.
+        actor: The staff user retrying.
+
+    Returns:
+        The refund's status after the new attempt.
+    """
     with transaction.atomic():
         refund = Refund.objects.select_for_update().get(pk=refund_id)
         if refund.status not in (Refund.FAILED, Refund.NEEDS_STAFF):
@@ -239,7 +314,16 @@ def retry_by_staff(refund_id: UUID, actor: User) -> str:
 
 @transaction.atomic
 def mark_done_by_hand(refund_id: UUID, reference: str, actor: User) -> Refund:
-    """Staff paid this another way. It counts as refunded, with the reference saved."""
+    """Staff paid this another way. It counts as refunded, with the reference saved.
+
+    Args:
+        refund_id: Primary key of the refund.
+        reference: Where staff paid it (a bank transfer number, for example).
+        actor: The staff user recording it.
+
+    Returns:
+        The refund, now marked as done.
+    """
     if not reference.strip():
         raise BookingError("reference_required", "Enter how the money was paid back.")
     refund = Refund.objects.select_for_update().select_related("order").get(pk=refund_id)

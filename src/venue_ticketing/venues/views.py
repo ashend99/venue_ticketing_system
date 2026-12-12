@@ -20,7 +20,14 @@ from .services import VenueError
 
 
 def layout_summary(layout: Layout) -> dict[str, Any]:
-    """A layout as the Layouts screen needs it."""
+    """A layout as the Layouts screen needs it.
+
+    Args:
+        layout: The layout to describe.
+
+    Returns:
+        A dict with the layout's name, state and seat counts.
+    """
     return {
         "id": str(layout.pk),
         "name": layout.name,
@@ -41,7 +48,14 @@ class VenueTreeView(APIView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """Return the whole tree."""
+        """Return the whole tree.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The locations, rooms and layouts the screens need.
+        """
         tree = [
             {
                 "id": str(location.pk),
@@ -92,7 +106,14 @@ class LocationCreateView(APIView):
 
     @extend_schema(request=LocationInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
-        """Create a location."""
+        """Create a location.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            201 with the new location.
+        """
         data = LocationInput(data=request.data)
         data.is_valid(raise_exception=True)
         if Location.objects.filter(name__iexact=data.validated_data["name"].strip()).exists():
@@ -111,7 +132,14 @@ class RoomCreateView(APIView):
 
     @extend_schema(request=RoomInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
-        """Create a room in a location."""
+        """Create a room in a location.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            201 with the new room.
+        """
         data = RoomInput(data=request.data)
         data.is_valid(raise_exception=True)
         values = data.validated_data
@@ -134,7 +162,15 @@ class RoomDetailView(APIView):
 
     @extend_schema(request=RoomInput, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request, room_id: str) -> Response:
-        """Update the room."""
+        """Update the room.
+
+        Args:
+            request: The incoming DRF request.
+            room_id: Primary key of the room, taken from the URL.
+
+        Returns:
+            The room after the change.
+        """
         room = Room.objects.filter(pk=room_id).first()
         if room is None:
             return not_found()
@@ -154,7 +190,14 @@ class LayoutCreateView(APIView):
 
     @extend_schema(request=LayoutInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
-        """Create an empty layout. Its seats come from a seat list."""
+        """Create an empty layout. Its seats come from a seat list.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            201 with the new empty layout.
+        """
         data = LayoutInput(data=request.data)
         data.is_valid(raise_exception=True)
         values = data.validated_data
@@ -175,7 +218,15 @@ class SeatListView(APIView):
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def put(self, request: Request, layout_id: str) -> Response:
-        """Apply the seat list; the answer says which layout holds the seats now."""
+        """Apply the seat list; the answer says which layout holds the seats now.
+
+        Args:
+            request: The incoming DRF request.
+            layout_id: Primary key of the layout, taken from the URL.
+
+        Returns:
+            The layout that now holds the seats.
+        """
         layout = Layout.objects.filter(pk=layout_id).first()
         if layout is None:
             return not_found()
@@ -194,7 +245,15 @@ class AcceptLayoutView(APIView):
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, layout_id: str) -> Response:
-        """Mark the layout accepted."""
+        """Mark the layout accepted.
+
+        Args:
+            request: The incoming DRF request.
+            layout_id: Primary key of the layout, taken from the URL.
+
+        Returns:
+            The accepted layout.
+        """
         layout = Layout.objects.filter(pk=layout_id).first()
         if layout is None:
             return not_found()
@@ -211,7 +270,15 @@ class CopyLayoutView(APIView):
 
     @extend_schema(request=None, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, layout_id: str) -> Response:
-        """Copy the layout with all its seats."""
+        """Copy the layout with all its seats.
+
+        Args:
+            request: The incoming DRF request.
+            layout_id: Primary key of the layout, taken from the URL.
+
+        Returns:
+            201 with the copy.
+        """
         layout = Layout.objects.filter(pk=layout_id).first()
         if layout is None:
             return not_found()
@@ -237,7 +304,14 @@ class SeatServiceView(APIView):
 
     @extend_schema(request=ServiceInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request) -> Response:
-        """Change the seats' service status."""
+        """Change the seats' service status.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            A dict with the number of seats changed.
+        """
         data = ServiceInput(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
@@ -263,7 +337,15 @@ class PublicLayoutView(APIView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, layout_id: str) -> Response:
-        """Return sections and seats in seat order."""
+        """Return sections and seats in seat order.
+
+        Args:
+            request: The incoming DRF request.
+            layout_id: Primary key of the layout, taken from the URL.
+
+        Returns:
+            The layout's sections and seats in seat order.
+        """
         layout = Layout.objects.select_related("room__location").filter(pk=layout_id).first()
         if layout is None:
             return not_found()

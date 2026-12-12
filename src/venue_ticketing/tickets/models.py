@@ -29,4 +29,9 @@ class Ticket(BaseModel):
     token = models.CharField(max_length=200, unique=True)
 
     def __str__(self) -> str:
+        """Show the ticket as seat key and status.
+
+        Returns:
+            Seat key and status.
+        """
         return f"{self.seat_key} ({self.status})"

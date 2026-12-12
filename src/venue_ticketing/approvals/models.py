@@ -47,4 +47,9 @@ class ApprovalRequest(BaseModel):
         ordering = ["-created_at"]
 
     def __str__(self) -> str:
+        """Show the request as action and status.
+
+        Returns:
+            The action and status.
+        """
         return f"{self.action} ({self.status})"

@@ -34,7 +34,11 @@ class ActionSpec:
 
     @property
     def valid_modes(self) -> tuple[str, ...]:
-        """The modes a tenant may choose for this action."""
+        """The modes a tenant may choose for this action.
+
+        Returns:
+            The allowed mode names.
+        """
         return MODES if self.approvable else (ALLOWED, NOT_ALLOWED)
 
 
@@ -88,7 +92,14 @@ class RoleTemplate:
     requires_second_step: bool
 
     def default_mode(self, action_key: str) -> str:
-        """The starting mode of an action for this role."""
+        """The starting mode of an action for this role.
+
+        Args:
+            action_key: The permission action key.
+
+        Returns:
+            The default mode name.
+        """
         spec = ACTIONS_BY_KEY[action_key]
         return {BOX_OFFICE: spec.box_office, MANAGER: spec.manager, OWNER: spec.owner}[self.key]
 

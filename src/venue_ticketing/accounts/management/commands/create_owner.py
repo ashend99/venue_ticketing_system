@@ -20,12 +20,21 @@ class Command(BaseCommand):
     help = "Create the first owner account for this tenant."
 
     def add_arguments(self, parser: CommandParser) -> None:
-        """Define the command's options."""
+        """Define the command's options.
+
+        Args:
+            parser: The argument parser to add the options to.
+        """
         parser.add_argument("--email", required=True)
         parser.add_argument("--name", default="")
 
     def handle(self, *args: Any, **options: Any) -> None:
-        """Create the owner."""
+        """Create the owner.
+
+        Args:
+            args: Unused positional arguments.
+            options: The parsed command-line options.
+        """
         ensure_builtin_roles()
         email = options["email"].strip().lower()
         if User.objects.filter(email=email).exists():

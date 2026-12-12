@@ -27,12 +27,24 @@ class CurrencyFormat:
 
     @property
     def exponent(self) -> int:
-        """Number of decimal places for this currency."""
+        """Number of decimal places for this currency.
+
+        Returns:
+            Number of decimal places.
+        """
         return currency_exponent(self.code)
 
 
 def format_amount(amount_minor: int, fmt: CurrencyFormat) -> str:
-    """Return an amount ready to show, such as ``Rs. 6,560.00`` or ``-Rs. 90.00``."""
+    """Return an amount ready to show, such as ``Rs. 6,560.00`` or ``-Rs. 90.00``.
+
+    Args:
+        amount_minor: Amount in minor units.
+        fmt: The currency format to use.
+
+    Returns:
+        The display text.
+    """
     if isinstance(amount_minor, bool) or not isinstance(amount_minor, int):
         raise TypeError("amount_minor must be an int (whole minor units)")
 
@@ -51,8 +63,15 @@ def format_amount(amount_minor: int, fmt: CurrencyFormat) -> str:
 def to_minor(amount: str | Decimal, code: str) -> int:
     """Convert a decimal amount such as ``"90.00"`` into whole minor units.
 
-    Raises ``ValueError`` when the amount is not a number or has more decimal places than
-    the currency allows, so a value is never silently rounded.
+    Raises ``ValueError`` when the amount is not a number or has more decimal places than the
+    currency allows, so a value is never silently rounded.
+
+    Args:
+        amount: The decimal amount, as text or a Decimal.
+        code: The currency code, which sets the decimal places.
+
+    Returns:
+        The amount in minor units.
     """
     exponent = currency_exponent(code)
     try:
@@ -68,7 +87,15 @@ def to_minor(amount: str | Decimal, code: str) -> int:
 
 
 def money_representation(amount_minor: int, fmt: CurrencyFormat) -> dict[str, int | str]:
-    """Return the amount the way the API sends it: exact value, currency and display text."""
+    """Return the amount the way the API sends it: exact value, currency and display text.
+
+    Args:
+        amount_minor: Amount in minor units.
+        fmt: The currency format to use.
+
+    Returns:
+        A dict with the exact minor amount, the currency and the display text.
+    """
     return {
         "amount_minor": amount_minor,
         "currency": fmt.code,

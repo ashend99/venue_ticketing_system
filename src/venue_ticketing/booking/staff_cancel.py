@@ -34,7 +34,12 @@ logger = logging.getLogger(__name__)
 
 
 def _dispatch(task: Any, *args: Any) -> None:
-    """Start a background job. If the queue is down, the periodic sweep picks the work up."""
+    """Start a background job. If the queue is down, the periodic sweep picks the work up.
+
+    Args:
+        task: The Celery task to start.
+        args: Positional arguments to pass to the task.
+    """
     try:
         task.delay(*args)
     except OperationalError:
@@ -64,7 +69,15 @@ class OrderCancelAdminView(StaffView):
 
     @extend_schema(request=CancelInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Cancel (and refund). The cancellation stands even if the refund later fails."""
+        """Cancel (and refund). The cancellation stands even if the refund later fails.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order.
+
+        Returns:
+            The updated order, or the booking error with its status.
+        """
         data = CancelInput(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
@@ -104,13 +117,26 @@ class OrderRefundAdminView(StaffView):
 
     @extend_schema(request=RefundInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Save the refund, then send it. An Idempotency-Key makes a double click refund once."""
+        """Save the refund, then send it. An Idempotency-Key makes a double click refund once.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order.
+
+        Returns:
+            201 with the updated order, or the booking error with its status.
+        """
         data = RefundInput(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
         user = cast(User, request.user)
 
         def run() -> Response:
+            """Save and send the refund inside one transaction.
+
+            Returns:
+                201 with the updated order, or the booking error with its status.
+            """
             try:
                 with transaction.atomic():
                     authorise(user, "refund.create", _text(v.get("approval_id")))
@@ -143,7 +169,14 @@ class RefundQueueView(StaffView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """The failed refunds, oldest first."""
+        """The failed refunds, oldest first.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            A list of refunds that need staff attention.
+        """
         return Response([refund_data(r) for r in reversed(refunds.queue())])
 
 
@@ -154,7 +187,15 @@ class RefundRetryView(StaffView):
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, refund_id: UUID) -> Response:
-        """Retry with a fresh set of attempts."""
+        """Retry with a fresh set of attempts.
+
+        Args:
+            request: The incoming DRF request.
+            refund_id: Primary key of the refund, taken from the URL.
+
+        Returns:
+            The refund after it was put back in the queue.
+        """
         status = refunds.retry_by_staff(refund_id, cast(User, request.user))
         refund = Refund.objects.select_related("order").get(pk=refund_id)
         return Response({**refund_data(refund), "outcome": status})
@@ -174,7 +215,15 @@ class RefundMarkDoneView(StaffView):
 
     @extend_schema(request=MarkDoneInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, refund_id: UUID) -> Response:
-        """Record that staff paid it by hand."""
+        """Record that staff paid it by hand.
+
+        Args:
+            request: The incoming DRF request.
+            refund_id: Primary key of the refund, taken from the URL.
+
+        Returns:
+            The refund, now marked as paid by hand.
+        """
         data = MarkDoneInput(data=request.data)
         data.is_valid(raise_exception=True)
         user = cast(User, request.user)
@@ -195,6 +244,14 @@ class ReasonInput(serializers.Serializer[Any]):
 
 
 def _progress_data(occurrence_id: UUID) -> dict[str, Any]:
+    """Build the progress answer for a showing.
+
+    Args:
+        occurrence_id: Primary key of the showing.
+
+    Returns:
+        A dict with the showing ID, its status and the order progress counts.
+    """
     occurrence = Occurrence.objects.get(pk=occurrence_id)
     plan = occurrence.postponements.first()
     start_over = plan if plan and plan.option == Postponement.START_OVER else None
@@ -212,7 +269,15 @@ class OccurrenceCancelAdminView(StaffView):
 
     @extend_schema(request=ReasonInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, occurrence_id: UUID) -> Response:
-        """Stop sales, then queue the cancellations. Refunds are a separate action."""
+        """Stop sales, then queue the cancellations. Refunds are a separate action.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence).
+
+        Returns:
+            The progress of the cancellation (total and remaining orders).
+        """
         data = ReasonInput(data=request.data)
         data.is_valid(raise_exception=True)
         user = cast(User, request.user)
@@ -230,7 +295,15 @@ class EventCancelAdminView(StaffView):
 
     @extend_schema(request=ReasonInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, event_id: UUID) -> Response:
-        """Cancel each showing, then queue the cancellations."""
+        """Cancel each showing, then queue the cancellations.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event.
+
+        Returns:
+            The IDs of the cancelled showings.
+        """
         data = ReasonInput(data=request.data)
         data.is_valid(raise_exception=True)
         user = cast(User, request.user)
@@ -251,7 +324,15 @@ class OccurrenceProgressView(StaffView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, occurrence_id: UUID) -> Response:
-        """Orders done and still waiting."""
+        """Orders done and still waiting.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence).
+
+        Returns:
+            The cancellation progress (total and remaining orders).
+        """
         if not Occurrence.objects.filter(pk=occurrence_id).exists():
             raise BookingError("not_found", "We could not find that date.", status=404)
         return Response(_progress_data(occurrence_id))
@@ -264,7 +345,15 @@ class OccurrenceRefundAdminView(StaffView):
 
     @extend_schema(request=ReasonInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, occurrence_id: UUID) -> Response:
-        """Separate from cancelling. Safe to press again: nobody is refunded twice."""
+        """Separate from cancelling. Safe to press again: nobody is refunded twice.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence).
+
+        Returns:
+            A dict with the number of refunds started.
+        """
         data = ReasonInput(data=request.data)
         data.is_valid(raise_exception=True)
         user = cast(User, request.user)
@@ -293,7 +382,14 @@ class PostponeInput(serializers.Serializer[Any]):
 
 
 def plan_data(plan: Postponement) -> dict[str, Any]:
-    """A postponement plan."""
+    """A postponement plan.
+
+    Args:
+        plan: The postponement record to describe.
+
+    Returns:
+        A dict with the postponement's option, dates, refund offer and message.
+    """
     return {
         "id": str(plan.pk),
         "option": plan.option,
@@ -314,7 +410,15 @@ class OccurrencePostponeAdminView(StaffView):
 
     @extend_schema(request=PostponeInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, occurrence_id: UUID) -> Response:
-        """Mark it postponed, then email buyers and (for start over) cancel and refund."""
+        """Mark it postponed, then email buyers and (for start over) cancel and refund.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence).
+
+        Returns:
+            201 with the postponement plan.
+        """
         data = PostponeInput(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
@@ -352,7 +456,15 @@ class OccurrenceNewDateAdminView(StaffView):
 
     @extend_schema(request=NewDateInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, occurrence_id: UUID) -> Response:
-        """Move the showing and tell buyers."""
+        """Move the showing and tell buyers.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence).
+
+        Returns:
+            The postponement plan, now with its new date.
+        """
         data = NewDateInput(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
@@ -371,7 +483,15 @@ class PostponementDetailView(StaffView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, occurrence_id: UUID) -> Response:
-        """The plan, how many emails went out, and who needs a phone call."""
+        """The plan, how many emails went out, and who needs a phone call.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence).
+
+        Returns:
+            A dict with the plan, emails sent and waiting, and the call list.
+        """
         occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
         if occurrence is None:
             raise BookingError("not_found", "We could not find that date.", status=404)
@@ -399,5 +519,13 @@ class CallListView(StaffView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, occurrence_id: UUID) -> Response:
-        """The call list."""
+        """The call list.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence).
+
+        Returns:
+            The buyers to phone, one entry per order.
+        """
         return Response(showings.call_list(occurrence_id))

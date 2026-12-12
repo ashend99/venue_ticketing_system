@@ -14,6 +14,11 @@ class Contact(BaseModel):
     name = models.CharField(max_length=200, blank=True)
 
     def __str__(self) -> str:
+        """Show the contact as its email.
+
+        Returns:
+            The contact's email address.
+        """
         return self.email
 
 
@@ -106,6 +111,11 @@ class Order(BaseModel):
         ordering = ["-created_at"]
 
     def __str__(self) -> str:
+        """Show the order as its reference.
+
+        Returns:
+            The order's reference code.
+        """
         return self.reference
 
 
@@ -133,7 +143,11 @@ class OrderItem(BaseModel):
 
     @property
     def is_cancelled(self) -> bool:
-        """Whether this seat was cancelled."""
+        """Whether this seat was cancelled.
+
+        Returns:
+            True when the item has a cancellation time.
+        """
         return self.cancelled_at is not None
 
 

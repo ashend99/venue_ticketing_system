@@ -33,7 +33,11 @@ _SEND_ERRORS = (OSError, smtplib.SMTPException)
 
 
 def _stop_sales(occurrence: Occurrence) -> None:
-    """Release open holds and unpaid orders. The caller holds the occurrence's lock."""
+    """Release open holds and unpaid orders. The caller holds the occurrence's lock.
+
+    Args:
+        occurrence: The showing (occurrence) concerned.
+    """
     for hold in Hold.objects.select_for_update().filter(occurrence=occurrence, status=Hold.ACTIVE):
         services._release_locked(hold)
     for order in Order.objects.select_for_update().filter(
@@ -49,6 +53,14 @@ def _stop_sales(occurrence: Occurrence) -> None:
 
 
 def _locked(occurrence_id: UUID) -> Occurrence:
+    """Load a showing with a row lock, or raise a 404 booking error.
+
+    Args:
+        occurrence_id: Primary key of the showing to lock.
+
+    Returns:
+        The locked showing.
+    """
     occurrence = (
         Occurrence.objects.select_for_update().select_related("room").filter(pk=occurrence_id)
     ).first()
@@ -65,6 +77,14 @@ def cancel_occurrence(occurrence_id: UUID, actor: User, reason: str = "") -> Occ
     """Cancel one showing: sales stop now. Its orders are cancelled by ``run_cancellation``.
 
     Pressing the button twice cancels once. Refunds are a separate staff action.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+        actor: The staff user doing this (recorded in the audit log).
+        reason: Free-text reason, kept in the audit log and sent to buyers.
+
+    Returns:
+        The cancelled showing.
     """
     occurrence = _locked(occurrence_id)
     if occurrence.status == Occurrence.CANCELLED:
@@ -83,7 +103,16 @@ def cancel_occurrence(occurrence_id: UUID, actor: User, reason: str = "") -> Occ
 
 @transaction.atomic
 def cancel_event(event_id: UUID, actor: User, reason: str = "") -> list[UUID]:
-    """Cancel every showing of an event that is on sale or postponed. Returns their IDs."""
+    """Cancel every showing of an event that is on sale or postponed. Returns their IDs.
+
+    Args:
+        event_id: Primary key of the event.
+        actor: The staff user doing this (recorded in the audit log).
+        reason: Free-text reason, kept in the audit log and sent to buyers.
+
+    Returns:
+        IDs of the showings that were cancelled.
+    """
     ids = list(
         Occurrence.objects.filter(
             event_id=event_id,
@@ -98,7 +127,16 @@ def cancel_event(event_id: UUID, actor: User, reason: str = "") -> list[UUID]:
 
 
 def _to_cancel(occurrence_id: UUID, plan: Postponement | None) -> Any:
-    """Paid orders of a showing that still have seats to cancel."""
+    """Paid orders of a showing that still have seats to cancel.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+        plan: The start-over postponement whose orders are being handled, or None for a plain
+            cancellation.
+
+    Returns:
+        A queryset of paid orders still having seats to cancel.
+    """
     orders = Order.objects.filter(
         occurrence_id=occurrence_id, status=Order.PAID, items__cancelled_at__isnull=True
     )
@@ -109,12 +147,30 @@ def _to_cancel(occurrence_id: UUID, plan: Postponement | None) -> Any:
 
 
 def orders_remaining(occurrence_id: UUID, plan: Postponement | None = None) -> int:
-    """How many orders a cancellation or start-over still has to deal with."""
+    """How many orders a cancellation or start-over still has to deal with.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+        plan: The start-over postponement whose orders are being handled, or None for a plain
+            cancellation.
+
+    Returns:
+        Number of orders still to handle.
+    """
     return int(_to_cancel(occurrence_id, plan).count())
 
 
 def progress(occurrence_id: UUID, plan: Postponement | None = None) -> dict[str, int]:
-    """Orders done and orders still to do, for the progress bar."""
+    """Orders done and orders still to do, for the progress bar.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+        plan: The start-over postponement whose orders are being handled, or None for a plain
+            cancellation.
+
+    Returns:
+        A dict with "total" and "remaining" order counts.
+    """
     remaining = orders_remaining(occurrence_id, plan)
     everything = Order.objects.filter(
         occurrence_id=occurrence_id, status__in=[Order.PAID, Order.CANCELLED]
@@ -132,8 +188,18 @@ def cancel_batch(
 ) -> int:
     """Cancel up to ``limit`` orders. Returns how many are still waiting.
 
-    For a cancelled showing only the seats are cancelled. For a start-over postponement each
-    order is also refunded in full, because the approver approved the whole plan.
+    For a cancelled showing only the seats are cancelled. For a start-over postponement each order
+    is also refunded in full, because the approver approved the whole plan.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+        plan: The start-over postponement whose orders are being handled, or None for a plain
+            cancellation.
+        limit: Most orders to handle in this batch.
+        now: Current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        Number of orders still waiting after this batch.
     """
     limit = limit or settings.CANCEL_BATCH_SIZE
     ids = list(_to_cancel(occurrence_id, plan).order_by("pk").values_list("pk", flat=True)[:limit])
@@ -156,6 +222,16 @@ def cancel_batch(
 
 
 def _refund_in_full(order_id: UUID, items: list[OrderItem], plan: Postponement) -> list[Refund]:
+    """Refund the remaining price of the given seats.
+
+    Args:
+        order_id: Primary key of the order to refund.
+        items: Order items whose price is refunded.
+        plan: The start-over postponement (gives the requesting staff user).
+
+    Returns:
+        The refunds created (empty when nothing is owed).
+    """
     due = sum(item.price_minor - item.refunded_minor for item in items)
     amount = min(due, refunds.refundable_left(order_id))
     if amount <= 0:
@@ -171,7 +247,16 @@ def _refund_in_full(order_id: UUID, items: list[OrderItem], plan: Postponement) 
 
 
 def run_cancellation(occurrence_id: UUID, plan: Postponement | None = None) -> int:
-    """Work through every waiting order in batches. Safe to start again after a crash."""
+    """Work through every waiting order in batches. Safe to start again after a crash.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+        plan: The start-over postponement whose orders are being handled, or None for a plain
+            cancellation.
+
+    Returns:
+        Number of orders still waiting when it stopped (0 when finished).
+    """
     remaining = orders_remaining(occurrence_id, plan)
     while remaining:
         after = cancel_batch(occurrence_id, plan)
@@ -184,8 +269,17 @@ def run_cancellation(occurrence_id: UUID, plan: Postponement | None = None) -> i
 def refund_showing(occurrence_id: UUID, actor: User, approval_id: UUID | None = None) -> int:
     """Refund every seat cancelled because the showing was cancelled. Returns refunds made.
 
-    Separate from cancelling, and safe to repeat: each seat counts what it was refunded, so
-    nobody is refunded twice and an interrupted run simply carries on.
+    Separate from cancelling, and safe to repeat: each seat counts what it was refunded, so nobody
+    is refunded twice and an interrupted run simply carries on.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+        actor: The staff user doing this (recorded in the audit log).
+        approval_id: ID of an approved request that lets a needs-approval role act; spent in the
+            same transaction.
+
+    Returns:
+        Number of refunds created.
     """
     made = 0
     candidates = Order.objects.filter(
@@ -224,7 +318,13 @@ def refund_showing(occurrence_id: UUID, actor: User, approval_id: UUID | None = 
 
 
 def _apply_date(occurrence: Occurrence, starts_at: datetime, ends_at: datetime) -> None:
-    """Move the occurrence to its new date and put it back on sale. Refuses a room clash."""
+    """Move the occurrence to its new date and put it back on sale. Refuses a room clash.
+
+    Args:
+        occurrence: The showing (occurrence) concerned.
+        starts_at: Proposed new start time, or None while the date is still to be announced.
+        ends_at: Proposed new end time, or None while the date is still to be announced.
+    """
     shift = starts_at - occurrence.starts_at
     occurrence.starts_at, occurrence.ends_at = starts_at, ends_at
     # Sales times keep their distance from the start.
@@ -244,6 +344,13 @@ def _apply_date(occurrence: Occurrence, starts_at: datetime, ends_at: datetime) 
 
 
 def _check_dates(starts_at: datetime | None, ends_at: datetime | None, now: datetime) -> None:
+    """Check a proposed new date and raise a booking error if it makes no sense.
+
+    Args:
+        starts_at: Proposed new start time, or None while the date is still to be announced.
+        ends_at: Proposed new end time, or None while the date is still to be announced.
+        now: Current time; passed in by tests, otherwise read from the database clock.
+    """
     if (starts_at is None) != (ends_at is None):
         raise BookingError("dates_invalid", "Give both the start and the end, or neither.")
     if starts_at is not None and ends_at is not None:
@@ -267,10 +374,25 @@ def announce_postponement(
 ) -> Postponement:
     """Announce a postponement as one transaction.
 
-    The occurrence is marked postponed, holds and unpaid orders are released, the plan is saved
-    with an audit entry and an ``occurrence.postponed`` event, and every paid order gets a
-    notice to be emailed after the commit. With a known date the showing moves at once and
-    sales resume; with none it stays postponed until ``set_new_date``.
+    The occurrence is marked postponed, holds and unpaid orders are released, the plan is saved with
+    an audit entry and an ``occurrence.postponed`` event, and every paid order gets a notice to be
+    emailed after the commit. With a known date the showing moves at once and sales resume; with
+    none it stays postponed until ``set_new_date``.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+        actor: The staff user doing this (recorded in the audit log).
+        option: What happens to tickets: keep, keep_refund or start_over.
+        new_starts_at: New start time, or None while the date is still to be announced.
+        new_ends_at: New end time, or None while the date is still to be announced.
+        refund_until: Last moment buyers may ask for their money back (keep_refund only).
+        refund_percent: Share of the price handed back to buyers who take the refund offer (1 to
+            100).
+        message: Optional note for buyers, shown on the page and in the email.
+        now: Current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The saved postponement record.
     """
     now = now or db_now()
     occurrence = _locked(occurrence_id)
@@ -334,7 +456,18 @@ def set_new_date(
     new_ends_at: datetime,
     now: datetime | None = None,
 ) -> Postponement:
-    """Give a postponed showing its new date. It keeps its ID, seats and tickets."""
+    """Give a postponed showing its new date. It keeps its ID, seats and tickets.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+        actor: The staff user doing this (recorded in the audit log).
+        new_starts_at: New start time, or None while the date is still to be announced.
+        new_ends_at: New end time, or None while the date is still to be announced.
+        now: Current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The postponement record, now with its new date.
+    """
     now = now or db_now()
     occurrence = _locked(occurrence_id)
     plan = occurrence.postponements.first()
@@ -366,8 +499,17 @@ def send_notices(
 ) -> int:
     """Email buyers about a postponement, one at a time. Returns how many were sent.
 
-    Each notice is marked sent before its email goes out, so a run that stops halfway and
-    starts again never emails anyone twice. An email that fails puts the buyer on the call list.
+    Each notice is marked sent before its email goes out, so a run that stops halfway and starts
+    again never emails anyone twice. An email that fails puts the buyer on the call list.
+
+    Args:
+        plan_id: Primary key of the postponement the notices belong to.
+        kind: Which notice to send: "announced" or "date_set".
+        limit: Most orders to handle in this batch.
+        now: Current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        Number of emails sent in this batch.
     """
     now = now or db_now()
     sent = 0
@@ -397,7 +539,14 @@ def send_notices(
 
 
 def call_list(occurrence_id: UUID) -> list[dict[str, Any]]:
-    """Buyers whose postponement email failed, so staff can phone them."""
+    """Buyers whose postponement email failed, so staff can phone them.
+
+    Args:
+        occurrence_id: Primary key of the showing (occurrence).
+
+    Returns:
+        One dict per buyer to phone (order reference, email, name).
+    """
     notices = (
         PostponementNotice.objects.filter(
             postponement__occurrence_id=occurrence_id, failed_at__isnull=False
@@ -419,7 +568,11 @@ def call_list(occurrence_id: UUID) -> list[dict[str, Any]]:
 
 
 def unfinished_work() -> dict[str, list[UUID]]:
-    """Cancellations, start-overs and email batches that stopped before the end."""
+    """Cancellations, start-overs and email batches that stopped before the end.
+
+    Returns:
+        A dict of showing IDs per kind of unfinished job.
+    """
     cancelled = list(
         Occurrence.objects.filter(
             status=Occurrence.CANCELLED,

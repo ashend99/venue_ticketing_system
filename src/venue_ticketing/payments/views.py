@@ -23,7 +23,14 @@ class WebhookView(APIView):
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request) -> Response:
-        """Verify, then process. A repeat is a harmless 200; a bad signature is a 400."""
+        """Verify, then process. A repeat is a harmless 200; a bad signature is a 400.
+
+        Args:
+            request: The incoming DRF request holding the raw body and signature header.
+
+        Returns:
+            200 for a processed or repeated event, 400 for a bad signature.
+        """
         provider = get_provider()
         headers = dict(request.headers.items())
         try:
@@ -41,7 +48,15 @@ class FakePayView(APIView):
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, session_id: str) -> Response:
-        """Send ourselves the signed notification the real provider would send."""
+        """Send ourselves the signed notification the real provider would send.
+
+        Args:
+            request: The incoming DRF request.
+            session_id: The fake checkout session ID from the URL.
+
+        Returns:
+            A response saying what happened to the payment.
+        """
         provider = get_provider()
         if not settings.DEBUG or not isinstance(provider, FakeProvider):
             return Response(status=404)

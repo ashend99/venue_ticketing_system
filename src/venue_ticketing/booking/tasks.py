@@ -11,7 +11,11 @@ from . import corrections, emails, services, showings
 
 @shared_task(name="booking.expire")
 def expire() -> dict[str, int]:
-    """Expire unpaid orders and lapsed holds. Availability never depends on this running."""
+    """Expire unpaid orders and lapsed holds. Availability never depends on this running.
+
+    Returns:
+        Counts of orders and holds expired.
+    """
     return {
         "orders": services.expire_orders(),
         "holds": services.expire_holds(),
@@ -21,26 +25,50 @@ def expire() -> dict[str, int]:
 
 @shared_task(name="booking.send_missing_confirmations")
 def send_missing_confirmations() -> int:
-    """Send confirmation emails that were lost."""
+    """Send confirmation emails that were lost.
+
+    Returns:
+        Number of emails sent.
+    """
     return emails.send_missing_confirmations()
 
 
 @shared_task(name="booking.run_cancellation")
 def run_cancellation(occurrence_id: str, plan_id: str | None = None) -> int:
-    """Cancel every waiting order of a showing, in batches. Returns what is still waiting."""
+    """Cancel every waiting order of a showing, in batches. Returns what is still waiting.
+
+    Args:
+        occurrence_id: Primary key of the showing, as text (Celery sends plain values).
+        plan_id: Primary key of the start-over postponement as text, or None.
+
+    Returns:
+        Number of orders still waiting.
+    """
     plan = Postponement.objects.get(pk=plan_id) if plan_id else None
     return showings.run_cancellation(UUID(occurrence_id), plan)
 
 
 @shared_task(name="booking.send_postponement_notices")
 def send_postponement_notices(plan_id: str, kind: str = "announced") -> int:
-    """Email buyers about a postponement. Safe to run again: nobody is emailed twice."""
+    """Email buyers about a postponement. Safe to run again: nobody is emailed twice.
+
+    Args:
+        plan_id: Primary key of the postponement, as text.
+        kind: Which notice to send: "announced" or "date_set".
+
+    Returns:
+        Number of emails sent.
+    """
     return showings.send_notices(UUID(plan_id), kind)
 
 
 @shared_task(name="booking.resume_showing_jobs")
 def resume_showing_jobs() -> dict[str, int]:
-    """Pick up cancellations and email batches that stopped before the end."""
+    """Pick up cancellations and email batches that stopped before the end.
+
+    Returns:
+        Counts of the jobs that were started again.
+    """
     work = showings.unfinished_work()
     for occurrence_id in work["cancelled"]:
         showings.run_cancellation(occurrence_id)

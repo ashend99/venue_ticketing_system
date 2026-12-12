@@ -46,7 +46,15 @@ class Public(APIView):
     permission_classes = [AllowAny]
 
     def handle_exception(self, exc: Exception) -> Response:
-        """Turn booking rule violations into answers the frontend can act on."""
+        """Turn booking rule violations into answers the frontend can act on.
+
+        Args:
+            exc: The exception raised while handling the request.
+
+        Returns:
+            A 4xx response carrying code, detail and any seat keys; other errors go to the
+            default handler.
+        """
         if isinstance(exc, BookingError):
             return Response(
                 {"code": exc.code, "detail": exc.detail, "seat_keys": exc.seat_keys},
@@ -56,6 +64,14 @@ class Public(APIView):
 
 
 def _occurrence(occurrence_id: UUID) -> Occurrence:
+    """Find a showing, or raise a 404 booking error.
+
+    Args:
+        occurrence_id: Primary key of the showing to look up.
+
+    Returns:
+        The showing with that ID.
+    """
     occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
     if occurrence is None:
         raise BookingError("not_found", "We could not find that date.", status=404)
@@ -73,7 +89,15 @@ class AvailabilityView(Public):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, occurrence_id: UUID) -> Response:
-        """Cached for two seconds however many buyers are watching; tagged by a hash."""
+        """Cached for two seconds however many buyers are watching; tagged by a hash.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence), taken from the URL.
+
+        Returns:
+            A response with the seat availability string, sale status and a cache tag.
+        """
         occurrence = _occurrence(occurrence_id)
         status_now = sale_status(occurrence)
         body: dict[str, Any] = {
@@ -112,7 +136,15 @@ class QuoteView(Public):
 
     @extend_schema(request=QuoteInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, occurrence_id: UUID) -> Response:
-        """Price the seats."""
+        """Price the seats.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence), taken from the URL.
+
+        Returns:
+            A response with the locked price of each requested seat and the total.
+        """
         data = QuoteInput(data=request.data)
         data.is_valid(raise_exception=True)
         quote = services.quote(_occurrence(occurrence_id), data.validated_data["seat_keys"])
@@ -133,7 +165,17 @@ class QuoteView(Public):
 
 
 def _idempotent(request: Request, scope: str, run: Any) -> Response:
-    """Return the first answer again when the same Idempotency-Key is sent twice."""
+    """Return the first answer again when the same Idempotency-Key is sent twice.
+
+    Args:
+        request: The incoming DRF request.
+        scope: Name of the operation, so the same key on two different endpoints does not clash.
+        run: Callable that does the real work and returns the response to store and replay.
+
+    Returns:
+        The stored response if this key was already used for this scope, otherwise the fresh
+        one.
+    """
     key = request.headers.get("Idempotency-Key", "")
     if not key:
         return run()
@@ -158,7 +200,14 @@ def _idempotent(request: Request, scope: str, run: Any) -> Response:
 
 
 def hold_data(hold: Hold) -> dict[str, Any]:
-    """A hold with its locked prices and time left."""
+    """A hold with its locked prices and time left.
+
+    Args:
+        hold: The hold being described.
+
+    Returns:
+        A dict with the hold's ID, seats, prices and seconds left.
+    """
     tenant = TenantSettings.load()
     now = db_now()
     items = list(hold.items.all())
@@ -196,12 +245,24 @@ class HoldCreateView(Public):
 
     @extend_schema(request=HoldInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
-        """Create the hold, setting the guest cookie on the first one."""
+        """Create the hold, setting the guest cookie on the first one.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            201 with the new hold, or the booking error code with its status.
+        """
         data = HoldInput(data=request.data)
         data.is_valid(raise_exception=True)
         guest_id, is_new = access.ensure_guest(request)
 
         def run() -> Response:
+            """Create the hold, turning booking rule errors into responses.
+
+            Returns:
+                201 with the new hold, or the booking error with its status.
+            """
             try:
                 hold = services.create_hold(
                     guest_id, data.validated_data["occurrence"], data.validated_data["seat_keys"]
@@ -224,7 +285,14 @@ class HoldCurrentView(Public):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """Return the hold, or 404 when there is none."""
+        """Return the hold, or 404 when there is none.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The guest's current hold, or 404.
+        """
         guest_id = access.get_guest_id(request)
         hold = services.active_hold(guest_id) if guest_id else None
         if hold is None:
@@ -237,7 +305,15 @@ class HoldDetailView(Public):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, hold_id: UUID) -> Response:
-        """The hold's state and time left."""
+        """The hold's state and time left.
+
+        Args:
+            request: The incoming DRF request.
+            hold_id: Primary key of the hold, taken from the URL.
+
+        Returns:
+            The hold's current state and time left.
+        """
         guest_id = access.get_guest_id(request)
         hold = Hold.objects.filter(pk=hold_id, guest_id=guest_id).first() if guest_id else None
         if hold is None:
@@ -246,7 +322,15 @@ class HoldDetailView(Public):
 
     @extend_schema(responses={204: None})
     def delete(self, request: Request, hold_id: UUID) -> Response:
-        """Give the seats back early."""
+        """Give the seats back early.
+
+        Args:
+            request: The incoming DRF request.
+            hold_id: Primary key of the hold, taken from the URL.
+
+        Returns:
+            An empty 204 response once the seats are released.
+        """
         guest_id = access.get_guest_id(request)
         if guest_id is None:
             raise BookingError("not_your_hold", "This hold is not yours.", status=403)
@@ -258,7 +342,16 @@ class HoldDetailView(Public):
 
 
 def _cancellation_data(order: Order, tenant: TenantSettings) -> dict[str, Any]:
-    """Whether the buyer may cancel on the site, and what they would get back."""
+    """Whether the buyer may cancel on the site, and what they would get back.
+
+    Args:
+        order: The order being described or acted on.
+        tenant: The tenant settings row (currency, time zone, cancellation policy).
+
+    Returns:
+        A dict saying whether on-site cancelling is open, the refund share and amount, and the
+        cut-off time.
+    """
     quote = flows.site_cancel_quote(order)
     return {
         "available": quote.available,
@@ -271,7 +364,16 @@ def _cancellation_data(order: Order, tenant: TenantSettings) -> dict[str, Any]:
 
 
 def _postponement_data(order: Order, tenant: TenantSettings) -> dict[str, Any] | None:
-    """The postponement notice for this order's showing, with any refund on offer."""
+    """The postponement notice for this order's showing, with any refund on offer.
+
+    Args:
+        order: The order being described or acted on.
+        tenant: The tenant settings row (currency, time zone, cancellation policy).
+
+    Returns:
+        A dict with the new date, message and any refund offer, or None if the showing was not
+        postponed.
+    """
     plan = order.occurrence.postponements.first()
     if plan is None or not (
         order.occurrence.status == Occurrence.POSTPONED
@@ -296,7 +398,15 @@ def _postponement_data(order: Order, tenant: TenantSettings) -> dict[str, Any] |
 
 
 def order_data(order: Order, with_tickets: bool = True) -> dict[str, Any]:
-    """An order as the buyer sees it. Tickets (and their codes) only once it is paid."""
+    """An order as the buyer sees it. Tickets (and their codes) only once it is paid.
+
+    Args:
+        order: The order being described or acted on.
+        with_tickets: Whether to include tickets and their codes (only sensible once paid).
+
+    Returns:
+        A dict describing the order, its seats, payment state, cancellation and postponement.
+    """
     tenant = TenantSettings.load()
     occurrence = order.occurrence
     data: dict[str, Any] = {
@@ -350,11 +460,28 @@ class OrderInput(serializers.Serializer[Any]):
 
 
 def _return_url(order: Order, token: str) -> str:
+    """Build the page the buyer returns to after paying.
+
+    Args:
+        order: The order being described or acted on.
+        token: The order's secret access token, from the link the buyer was sent.
+
+    Returns:
+        The order page URL the payment provider sends the buyer back to.
+    """
     return f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}?token={token}"
 
 
 def _checkout(order: Order, token: str) -> dict[str, Any]:
-    """Create the payment session after the order is committed. Never loses the order."""
+    """Create the payment session after the order is committed. Never loses the order.
+
+    Args:
+        order: The order being described or acted on.
+        token: The order's secret access token, from the link the buyer was sent.
+
+    Returns:
+        A dict with the payment state and, when ready, the provider checkout URL.
+    """
     if order.total_minor == 0:
         payments.finalise_free_order(order.pk)
         return {"payment": "not_required"}
@@ -375,7 +502,14 @@ class OrderCreateView(Public):
 
     @extend_schema(request=OrderInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
-        """Create the order, then (after the commit) the payment session."""
+        """Create the order, then (after the commit) the payment session.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            201 with the order, a one-time access token and the payment state.
+        """
         data = OrderInput(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
@@ -384,6 +518,11 @@ class OrderCreateView(Public):
             raise BookingError("cookies_required", "Your browser must allow cookies to book.")
 
         def run() -> Response:
+            """Create the order, turning booking rule errors into responses.
+
+            Returns:
+                201 with the new order, or the booking error with its status.
+            """
             try:
                 order, token = services.create_order(
                     guest_id,
@@ -412,7 +551,15 @@ class OrderDetailView(Public):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, order_id: UUID) -> Response:
-        """Return the order."""
+        """Return the order.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order, taken from the URL.
+
+        Returns:
+            The order as the buyer sees it.
+        """
         return Response(order_data(access.resolve_order(request, order_id)))
 
 
@@ -424,7 +571,15 @@ class OrderCheckoutView(Public):
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Start another payment attempt (at most three)."""
+        """Start another payment attempt (at most three).
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order, taken from the URL.
+
+        Returns:
+            The payment state and a new checkout URL when one could be made.
+        """
         order = access.resolve_order(request, order_id)
         token = request.headers.get("X-Order-Token") or request.query_params.get("token", "")
         return Response(_checkout(order, token))
@@ -435,7 +590,15 @@ class TicketsPdfView(Public):
 
     @extend_schema(responses=OpenApiTypes.BINARY)
     def get(self, request: Request, order_id: UUID) -> HttpResponse:
-        """Download the PDF. Only for paid orders."""
+        """Download the PDF. Only for paid orders.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order, taken from the URL.
+
+        Returns:
+            The tickets as a PDF download.
+        """
         order = access.resolve_order(request, order_id)
         if order.status != Order.PAID:
             raise BookingError(
@@ -451,7 +614,16 @@ class TicketQrView(Public):
 
     @extend_schema(responses=OpenApiTypes.BINARY)
     def get(self, request: Request, order_id: UUID, ticket_id: UUID) -> HttpResponse:
-        """The QR image. The token is the same one shown in the PDF."""
+        """The QR image. The token is the same one shown in the PDF.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order, taken from the URL.
+            ticket_id: Primary key of the ticket, taken from the URL.
+
+        Returns:
+            The ticket's QR code as an SVG image.
+        """
         order = access.resolve_order(request, order_id)
         ticket = Ticket.objects.filter(pk=ticket_id, order_item__order=order).first()
         if ticket is None:
@@ -467,7 +639,15 @@ class ResendView(Public):
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Email the PDF again."""
+        """Email the PDF again.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order, taken from the URL.
+
+        Returns:
+            A response saying the email was sent again.
+        """
         order = access.resolve_order(request, order_id)
         if order.status != Order.PAID:
             raise BookingError(
@@ -494,7 +674,14 @@ class MyTicketsEmailLinkView(Public):
 
     @extend_schema(request=EmailLinkInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request) -> Response:
-        """Send the link if there are orders; never say whether there were."""
+        """Send the link if there are orders; never say whether there were.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            A response that is always the same, whether or not orders exist.
+        """
         data = EmailLinkInput(data=request.data)
         data.is_valid(raise_exception=True)
         tenant = TenantSettings.load()
@@ -534,7 +721,14 @@ class MyTicketsView(Public):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """List paid orders. A valid link works once, then a short browser session continues."""
+        """List paid orders. A valid link works once, then a short browser session continues.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The paid orders for the email in the link.
+        """
         token = request.query_params.get("token", "")
         email: str | None = None
         new_session = False
@@ -583,7 +777,15 @@ class CancelCodeView(Public):
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Send the code, if the buyer may cancel this order on the site."""
+        """Send the code, if the buyer may cancel this order on the site.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order, taken from the URL.
+
+        Returns:
+            A response saying a code was emailed.
+        """
         order = access.resolve_order(request, order_id)
         emails.send_code(
             order, OrderCode.CANCEL, flows.start_buyer_request(order, OrderCode.CANCEL)
@@ -599,7 +801,15 @@ class CancelView(Public):
 
     @extend_schema(request=CodeInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Cancel the whole order and refund the share the rules allow."""
+        """Cancel the whole order and refund the share the rules allow.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order, taken from the URL.
+
+        Returns:
+            The cancelled order's new state and the refund amount.
+        """
         data = CodeInput(data=request.data)
         data.is_valid(raise_exception=True)
         order = access.resolve_order(request, order_id)
@@ -616,7 +826,15 @@ class PostponementRefundCodeView(Public):
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Send the code, if a refund is on offer for this order."""
+        """Send the code, if a refund is on offer for this order.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order, taken from the URL.
+
+        Returns:
+            A response saying a code was emailed.
+        """
         order = access.resolve_order(request, order_id)
         code = flows.start_buyer_request(order, OrderCode.POSTPONEMENT_REFUND)
         emails.send_code(order, OrderCode.POSTPONEMENT_REFUND, code)
@@ -631,7 +849,15 @@ class PostponementRefundView(Public):
 
     @extend_schema(request=CodeInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, order_id: UUID) -> Response:
-        """Cancel the order and refund it by the rule of the offer, once."""
+        """Cancel the order and refund it by the rule of the offer, once.
+
+        Args:
+            request: The incoming DRF request.
+            order_id: Primary key of the order, taken from the URL.
+
+        Returns:
+            The cancelled order's new state and the refund amount.
+        """
         data = CodeInput(data=request.data)
         data.is_valid(raise_exception=True)
         order = access.resolve_order(request, order_id)

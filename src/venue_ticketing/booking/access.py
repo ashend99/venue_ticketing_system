@@ -23,7 +23,14 @@ LIST_SALT = "vt.list"
 
 
 def get_guest_id(request: Request) -> UUID | None:
-    """The guest ID from the signed cookie, or None if missing or tampered with."""
+    """The guest ID from the signed cookie, or None if missing or tampered with.
+
+    Args:
+        request: The incoming DRF request.
+
+    Returns:
+        The guest's ID, or None.
+    """
     raw = request.COOKIES.get(settings.GUEST_COOKIE_NAME)
     if not raw:
         return None
@@ -35,13 +42,25 @@ def get_guest_id(request: Request) -> UUID | None:
 
 
 def ensure_guest(request: Request) -> tuple[UUID, bool]:
-    """The guest ID, and whether it is new (so the caller sets the cookie)."""
+    """The guest ID, and whether it is new (so the caller sets the cookie).
+
+    Args:
+        request: The incoming DRF request.
+
+    Returns:
+        The guest ID and True when it was just created.
+    """
     existing = get_guest_id(request)
     return (existing, False) if existing else (uuid.uuid4(), True)
 
 
 def set_guest_cookie(response: HttpResponse, guest_id: UUID) -> None:
-    """Set the signed guest cookie: HTTP-only, HTTPS-only outside development, SameSite Lax."""
+    """Set the signed guest cookie: HTTP-only, HTTPS-only outside development, SameSite Lax.
+
+    Args:
+        response: The response to attach the cookie to.
+        guest_id: ID from the buyer's anonymous guest cookie.
+    """
     response.set_cookie(
         settings.GUEST_COOKIE_NAME,
         signing.dumps(str(guest_id), salt=GUEST_SALT),
@@ -53,7 +72,12 @@ def set_guest_cookie(response: HttpResponse, guest_id: UUID) -> None:
 
 
 def set_list_cookie(response: HttpResponse, email: str) -> None:
-    """After a ticket-list link is used, a short browser session opens the buyer's orders."""
+    """After a ticket-list link is used, a short browser session opens the buyer's orders.
+
+    Args:
+        response: The response to attach the cookie to.
+        email: The email whose orders the short session may list.
+    """
     response.set_cookie(
         settings.LIST_COOKIE_NAME,
         signing.dumps(email, salt=LIST_SALT),
@@ -65,7 +89,14 @@ def set_list_cookie(response: HttpResponse, email: str) -> None:
 
 
 def list_session_email(request: Request) -> str | None:
-    """The email of the current ticket-list session, if any."""
+    """The email of the current ticket-list session, if any.
+
+    Args:
+        request: The incoming DRF request.
+
+    Returns:
+        The email, or None.
+    """
     raw = request.COOKIES.get(settings.LIST_COOKIE_NAME)
     if not raw:
         return None
@@ -76,11 +107,27 @@ def list_session_email(request: Request) -> str | None:
 
 
 def _token_from(request: Request) -> str:
+    """Read the order token the caller sent.
+
+    Args:
+        request: The incoming DRF request.
+
+    Returns:
+        The token from the header or query string, or an empty string.
+    """
     return request.headers.get("X-Order-Token") or request.query_params.get("token", "")
 
 
 def resolve_order(request: Request, order_id: UUID) -> Order:
-    """Find an order the caller may use, or raise. Unknown and forbidden look the same."""
+    """Find an order the caller may use, or raise. Unknown and forbidden look the same.
+
+    Args:
+        request: The incoming DRF request.
+        order_id: Primary key of the order from the URL.
+
+    Returns:
+        The order the caller may use.
+    """
     order = (
         Order.objects.select_related("contact", "occurrence__event", "occurrence__room__location")
         .filter(pk=order_id)

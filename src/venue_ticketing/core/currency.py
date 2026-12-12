@@ -28,7 +28,14 @@ class UnknownCurrencyError(ValueError):
 
 
 def currency_exponent(code: str) -> int:
-    """Return the number of decimal places for a currency code."""
+    """Return the number of decimal places for a currency code.
+
+    Args:
+        code: ISO currency code, for example "LKR".
+
+    Returns:
+        Number of decimal places.
+    """
     try:
         return CURRENCY_EXPONENTS[code]
     except KeyError:
@@ -36,5 +43,12 @@ def currency_exponent(code: str) -> int:
 
 
 def is_supported_currency(code: str) -> bool:
-    """Return True when the currency code is supported."""
+    """Return True when the currency code is supported.
+
+    Args:
+        code: ISO currency code to test.
+
+    Returns:
+        True when supported.
+    """
     return code in CURRENCY_EXPONENTS

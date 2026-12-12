@@ -52,20 +52,43 @@ def ensure_builtin_roles() -> None:
 
 
 def permissions_of(role: Role) -> dict[str, str]:
-    """Return the role's mode for every action, in catalog order."""
+    """Return the role's mode for every action, in catalog order.
+
+    Args:
+        role: The role to read.
+
+    Returns:
+        A map of action key to mode.
+    """
     saved = dict(role.permissions.values_list("action", "mode"))
     # An action with no saved row is treated as not allowed: the safe default.
     return {spec.key: saved.get(spec.key, NOT_ALLOWED) for spec in ACTIONS}
 
 
 def default_mode(role: Role, action: str) -> str | None:
-    """The platform default for a built-in role, or None for a role the tenant made."""
+    """The platform default for a built-in role, or None for a role the tenant made.
+
+    Args:
+        role: The role to look up.
+        action: Permission action name, for example "order.cancel".
+
+    Returns:
+        The default mode, or None.
+    """
     template = ROLE_TEMPLATES.get(role.key) if role.built_in else None
     return template.default_mode(action) if template else None
 
 
 def mode_for(user: User, action: str) -> str:
-    """The user's mode for an action. Unknown actions and inactive users are not allowed."""
+    """The user's mode for an action. Unknown actions and inactive users are not allowed.
+
+    Args:
+        user: The user to check.
+        action: Permission action name, for example "order.cancel".
+
+    Returns:
+        One of allowed, needs_approval or not_allowed.
+    """
     if not user.is_active or action not in ACTIONS_BY_KEY:
         return NOT_ALLOWED
     row = RolePermission.objects.filter(role_id=user.role_id, action=action).first()
@@ -73,6 +96,13 @@ def mode_for(user: User, action: str) -> str:
 
 
 def _check_change(role: Role, action: str, mode: str) -> None:
+    """Refuse a permission change that is unknown, invalid or would lock the owner out.
+
+    Args:
+        role: The role being changed.
+        action: Permission action name, for example "order.cancel".
+        mode: The permission mode: allowed, needs_approval or not_allowed.
+    """
     spec = ACTIONS_BY_KEY.get(action)
     if spec is None:
         raise RoleError(f"Unknown action: {action}")
@@ -84,7 +114,12 @@ def _check_change(role: Role, action: str, mode: str) -> None:
 
 @transaction.atomic
 def set_permissions(role: Role, changes: Mapping[str, str]) -> None:
-    """Change several permissions of a role at once, or none at all if any change is refused."""
+    """Change several permissions of a role at once, or none at all if any change is refused.
+
+    Args:
+        role: The role to change.
+        changes: Map of action key to the new mode.
+    """
     for action, mode in changes.items():
         _check_change(role, action, mode)
     for action, mode in changes.items():
@@ -93,7 +128,12 @@ def set_permissions(role: Role, changes: Mapping[str, str]) -> None:
 
 @transaction.atomic
 def reset_permissions(role: Role, action: str | None = None) -> None:
-    """Put one action, or the whole role, back to the platform default (built-in roles only)."""
+    """Put one action, or the whole role, back to the platform default (built-in roles only).
+
+    Args:
+        role: The built-in role to reset.
+        action: The action to reset, or None for every action.
+    """
     template = ROLE_TEMPLATES.get(role.key) if role.built_in else None
     if template is None:
         raise RoleError("Only the built-in roles have platform defaults to go back to.")
@@ -111,6 +151,14 @@ def reset_permissions(role: Role, action: str | None = None) -> None:
 
 
 def _unique_key(name: str) -> str:
+    """Make a unique slug for a new role.
+
+    Args:
+        name: The role name to base the key on.
+
+    Returns:
+        A key not used by another role.
+    """
     base = slugify(name) or "role"
     key, number = base, 2
     while Role.objects.filter(key=key).exists():
@@ -121,7 +169,16 @@ def _unique_key(name: str) -> str:
 
 @transaction.atomic
 def create_role(name: str, copy_from: Role, requires_second_step: bool | None = None) -> Role:
-    """Create a role of the tenant's own by copying an existing one."""
+    """Create a role of the tenant's own by copying an existing one.
+
+    Args:
+        name: Name for the new role.
+        copy_from: The role whose permissions are copied.
+        requires_second_step: Whether people with this role must use a second sign-in step.
+
+    Returns:
+        The new role.
+    """
     clean = name.strip()
     if not clean:
         raise RoleError("A role needs a name.")
@@ -145,7 +202,16 @@ def create_role(name: str, copy_from: Role, requires_second_step: bool | None = 
 def update_role(
     role: Role, name: str | None = None, requires_second_step: bool | None = None
 ) -> Role:
-    """Rename a role or change whether it needs the second sign-in step."""
+    """Rename a role or change whether it needs the second sign-in step.
+
+    Args:
+        role: The role to change.
+        name: New name, or None to keep it.
+        requires_second_step: New setting, or None to keep it.
+
+    Returns:
+        The updated role.
+    """
     if name is not None:
         clean = name.strip()
         if not clean:
@@ -162,7 +228,11 @@ def update_role(
 
 
 def delete_role(role: Role) -> None:
-    """Delete a role of the tenant's own, if nobody has it."""
+    """Delete a role of the tenant's own, if nobody has it.
+
+    Args:
+        role: The role to delete; it must be the tenant's own and have no staff.
+    """
     if role.built_in:
         raise RoleError("Built-in roles cannot be deleted.")
     if User.objects.filter(role=role).exists():

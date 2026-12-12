@@ -23,6 +23,15 @@ from .services import CatalogError
 
 
 def _tier(tier: PriceTier, settings: TenantSettings) -> dict[str, Any]:
+    """Describe a price tier for the screens.
+
+    Args:
+        tier: The price tier to describe.
+        settings: Tenant settings, used to format money.
+
+    Returns:
+        A dict with the tier's ID, name, amount and display amount.
+    """
     return {
         "id": str(tier.pk),
         "name": tier.name,
@@ -33,7 +42,16 @@ def _tier(tier: PriceTier, settings: TenantSettings) -> dict[str, Any]:
 
 
 def occurrence_data(occurrence: Occurrence, staff: bool = False) -> dict[str, Any]:
-    """An occurrence with its sale status."""
+    """An occurrence with its sale status.
+
+    Args:
+        occurrence: The showing (occurrence) concerned.
+        staff: True for the staff view, which also shows drafts and internal details.
+
+    Returns:
+        A dict with the showing's times, room, status and sale status; staff also get problems
+        and clashes.
+    """
     data: dict[str, Any] = {
         "id": str(occurrence.pk),
         "room": occurrence.room.name,
@@ -65,7 +83,15 @@ def occurrence_data(occurrence: Occurrence, staff: bool = False) -> dict[str, An
 
 
 def event_data(event: Event, staff: bool = False) -> dict[str, Any]:
-    """An event with its tiers and dates. Buyers only see published dates."""
+    """An event with its tiers and dates. Buyers only see published dates.
+
+    Args:
+        event: The event concerned.
+        staff: True for the staff view, which also shows drafts and internal details.
+
+    Returns:
+        A dict with the event, its tiers and its showings.
+    """
     settings = TenantSettings.load()
     visible = (
         event.occurrences.all()
@@ -102,7 +128,14 @@ class PublicEventListView(APIView):
 
     @extend_schema(operation_id="events_list", responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """Events with at least one published date."""
+        """Events with at least one published date.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            A list of events buyers can see.
+        """
         return Response([event_data(e) for e in services.visible_events()])
 
 
@@ -114,7 +147,15 @@ class PublicEventDetailView(APIView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, event_id: str) -> Response:
-        """The event, or 404 when it has no published date."""
+        """The event, or 404 when it has no published date.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            The event, or 404.
+        """
         event = services.visible_events().filter(pk=event_id).first()
         return Response(event_data(event)) if event else not_found()
 
@@ -140,12 +181,26 @@ class EventListView(APIView):
 
     @extend_schema(operation_id="admin_events_list", responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """Every event, drafts included."""
+        """Every event, drafts included.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            A list of every event.
+        """
         return Response([event_data(e, staff=True) for e in Event.objects.all()])
 
     @extend_schema(request=EventInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
-        """Create an event, with prices copied from the templates."""
+        """Create an event, with prices copied from the templates.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            201 with the new event.
+        """
         data = EventInput(data=request.data)
         data.is_valid(raise_exception=True)
         v = dict(data.validated_data)
@@ -168,13 +223,29 @@ class EventDetailView(APIView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request, event_id: str) -> Response:
-        """The event with all its dates."""
+        """The event with all its dates.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            The event with all its showings.
+        """
         event = Event.objects.filter(pk=event_id).first()
         return Response(event_data(event, True)) if event else not_found()
 
     @extend_schema(request=EventInput, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request, event_id: str) -> Response:
-        """Change the description, image, sales rule or single/multiple setting."""
+        """Change the description, image, sales rule or single/multiple setting.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            The event after the change.
+        """
         event = Event.objects.filter(pk=event_id).first()
         if event is None:
             return not_found()
@@ -183,6 +254,11 @@ class EventDetailView(APIView):
         v = data.validated_data
 
         def change() -> Event:
+            """Apply the requested changes to the event inside one transaction.
+
+            Returns:
+                The changed event.
+            """
             if "schedule_mode" in v:
                 services.set_schedule_mode(event, v["schedule_mode"])
             for field in ("name", "description", "image_url", "sales_open_days_before"):
@@ -209,7 +285,15 @@ class TierCreateView(APIView):
 
     @extend_schema(request=TierInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, event_id: str) -> Response:
-        """Create the tier."""
+        """Create the tier.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            201 with the new tier.
+        """
         event = Event.objects.filter(pk=event_id).first()
         if event is None:
             return not_found()
@@ -234,7 +318,15 @@ class TierDetailView(APIView):
 
     @extend_schema(request=TierInput, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request, tier_id: str) -> Response:
-        """New seats use the new price; existing seats keep theirs."""
+        """New seats use the new price; existing seats keep theirs.
+
+        Args:
+            request: The incoming DRF request.
+            tier_id: Primary key of the price tier, taken from the URL.
+
+        Returns:
+            The tier with its new price.
+        """
         tier = PriceTier.objects.filter(pk=tier_id).first()
         if tier is None:
             return not_found()
@@ -256,13 +348,27 @@ class PriceTemplateView(APIView):
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """List the templates."""
+        """List the templates.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            A list of price template tiers.
+        """
         settings = TenantSettings.load()
         return Response([_tier(t, settings) for t in PriceTier.objects.filter(event__isnull=True)])
 
     @extend_schema(request=TierInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
-        """Add a template tier."""
+        """Add a template tier.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            201 with the new template tier.
+        """
         data = TierInput(data=request.data)
         data.is_valid(raise_exception=True)
         tier, error = guarded(
@@ -291,7 +397,15 @@ class SectionPriceView(APIView):
 
     @extend_schema(request=SectionPriceInput, responses=OpenApiTypes.OBJECT)
     def put(self, request: Request, event_id: str) -> Response:
-        """Save the assignments."""
+        """Save the assignments.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            The event with its saved assignments.
+        """
         event = Event.objects.filter(pk=event_id).first()
         if event is None:
             return not_found()
@@ -335,7 +449,15 @@ class OccurrenceCreateView(APIView):
 
     @extend_schema(request=OccurrenceInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, event_id: str) -> Response:
-        """Create a draft."""
+        """Create a draft.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            201 with the new draft showing.
+        """
         event = Event.objects.filter(pk=event_id).first()
         if event is None:
             return not_found()
@@ -367,7 +489,15 @@ class BulkScheduleView(APIView):
 
     @extend_schema(request=BulkInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request, event_id: str) -> Response:
-        """Create the drafts."""
+        """Create the drafts.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            201 with the drafts created.
+        """
         event = Event.objects.filter(pk=event_id).first()
         if event is None:
             return not_found()
@@ -402,7 +532,15 @@ class OccurrenceDetailView(APIView):
 
     @extend_schema(request=OccurrenceChangeInput, responses=OpenApiTypes.OBJECT)
     def patch(self, request: Request, occurrence_id: str) -> Response:
-        """Move the date. It keeps its ID."""
+        """Move the date. It keeps its ID.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence), taken from the URL.
+
+        Returns:
+            The showing at its new time.
+        """
         occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
         if occurrence is None:
             return not_found()
@@ -421,7 +559,15 @@ class OccurrenceDetailView(APIView):
 
     @extend_schema(responses={204: None})
     def delete(self, request: Request, occurrence_id: str) -> Response:
-        """Delete a draft."""
+        """Delete a draft.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence), taken from the URL.
+
+        Returns:
+            An empty 204 response.
+        """
         occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
         if occurrence is None:
             return not_found()
@@ -438,12 +584,28 @@ class _OccurrenceAction(APIView):
     permission_classes = [has_action("event.manage")]
 
     def run(self, occurrence: Occurrence, user: User) -> Occurrence:
-        """Do the action. Overridden by each view."""
+        """Do the action. Overridden by each view.
+
+        Args:
+            occurrence: The showing to act on.
+            user: The staff user doing the action.
+
+        Returns:
+            The showing after the action.
+        """
         raise NotImplementedError  # pragma: no cover - each view supplies its own
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request, occurrence_id: str) -> Response:
-        """Find the date and run the action."""
+        """Find the date and run the action.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence), taken from the URL.
+
+        Returns:
+            The showing after the action.
+        """
         occurrence = Occurrence.objects.filter(pk=occurrence_id).first()
         if occurrence is None:
             return not_found()
@@ -457,7 +619,15 @@ class PublishView(_OccurrenceAction):
     """Publish a date."""
 
     def run(self, occurrence: Occurrence, user: User) -> Occurrence:
-        """Publish it."""
+        """Publish it.
+
+        Args:
+            occurrence: The showing to publish.
+            user: The staff user doing the action.
+
+        Returns:
+            The published showing.
+        """
         return services.publish_occurrence(occurrence, user)
 
 
@@ -465,7 +635,15 @@ class UnpublishView(_OccurrenceAction):
     """Return a date to draft."""
 
     def run(self, occurrence: Occurrence, user: User) -> Occurrence:
-        """Unpublish it."""
+        """Unpublish it.
+
+        Args:
+            occurrence: The showing to unpublish.
+            user: The staff user doing the action.
+
+        Returns:
+            The showing, back as a draft.
+        """
         return services.unpublish_occurrence(occurrence, user)
 
 
@@ -473,7 +651,15 @@ class PauseView(_OccurrenceAction):
     """Pause sales."""
 
     def run(self, occurrence: Occurrence, user: User) -> Occurrence:
-        """Pause it."""
+        """Pause it.
+
+        Args:
+            occurrence: The showing to pause.
+            user: The staff user doing the action.
+
+        Returns:
+            The paused showing.
+        """
         return services.set_paused(occurrence, True, user)
 
 
@@ -481,5 +667,13 @@ class ResumeView(_OccurrenceAction):
     """Resume sales."""
 
     def run(self, occurrence: Occurrence, user: User) -> Occurrence:
-        """Resume it."""
+        """Resume it.
+
+        Args:
+            occurrence: The showing to resume.
+            user: The staff user doing the action.
+
+        Returns:
+            The showing with sales resumed.
+        """
         return services.set_paused(occurrence, False, user)

@@ -26,7 +26,18 @@ def request_approval(
     payload: dict[str, Any] | None = None,
     now: datetime | None = None,
 ) -> ApprovalRequest:
-    """Ask for approval to do ``action``. Only valid when the requester's mode is needs approval."""
+    """Ask for approval to do ``action``. Only valid when the requester's mode is needs approval.
+
+    Args:
+        requester: The staff user asking.
+        action: The action they want to do.
+        summary: Short plain-language description of what will be done.
+        payload: Extra details saved with the request.
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        The new pending request.
+    """
     now = now or timezone.now()
     spec = ACTIONS_BY_KEY.get(action)
     if spec is None:
@@ -46,12 +57,24 @@ def request_approval(
 
 
 def _lock(approval: ApprovalRequest) -> ApprovalRequest:
-    """Re-read the request with a row lock, so two people cannot decide it at once."""
+    """Re-read the request with a row lock, so two people cannot decide it at once.
+
+    Args:
+        approval: The request to re-read.
+
+    Returns:
+        The request, locked for update.
+    """
     return ApprovalRequest.objects.select_for_update().get(pk=approval.pk)
 
 
 def _expire_if_late(approval: ApprovalRequest, now: datetime) -> None:
-    """Turn a pending request, or an unused approval, that ran out of time into ``expired``."""
+    """Turn a pending request, or an unused approval, that ran out of time into ``expired``.
+
+    Args:
+        approval: The request to check.
+        now: The current time; passed in by tests, otherwise read from the clock.
+    """
     late_pending = approval.status == ApprovalStatus.PENDING and approval.expires_at <= now
     late_approved = (
         approval.status == ApprovalStatus.APPROVED
@@ -66,6 +89,18 @@ def _expire_if_late(approval: ApprovalRequest, now: datetime) -> None:
 def _decide(
     approval: ApprovalRequest, approver: User, status: str, note: str, now: datetime
 ) -> ApprovalRequest:
+    """Record an approval or rejection, refusing late, own or unauthorised decisions.
+
+    Args:
+        approval: The approval request concerned.
+        approver: The staff user deciding.
+        status: The new status: approved or rejected.
+        note: Optional note from the decider.
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        The request after the decision.
+    """
     problem = ""
     with transaction.atomic():
         approval = _lock(approval)
@@ -94,19 +129,48 @@ def _decide(
 def approve(
     approval: ApprovalRequest, approver: User, note: str = "", now: datetime | None = None
 ) -> ApprovalRequest:
-    """Approve a pending request. The approval then stays usable for a limited time."""
+    """Approve a pending request. The approval then stays usable for a limited time.
+
+    Args:
+        approval: The approval request concerned.
+        approver: The staff user deciding the request.
+        note: Optional note from the person deciding.
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        The approved request.
+    """
     return _decide(approval, approver, ApprovalStatus.APPROVED, note, now or timezone.now())
 
 
 def reject(
     approval: ApprovalRequest, approver: User, note: str = "", now: datetime | None = None
 ) -> ApprovalRequest:
-    """Reject a pending request."""
+    """Reject a pending request.
+
+    Args:
+        approval: The approval request concerned.
+        approver: The staff user deciding the request.
+        note: Optional note from the person deciding.
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        The rejected request.
+    """
     return _decide(approval, approver, ApprovalStatus.REJECTED, note, now or timezone.now())
 
 
 def cancel(approval: ApprovalRequest, user: User, now: datetime | None = None) -> ApprovalRequest:
-    """Let the requester withdraw their own pending request."""
+    """Let the requester withdraw their own pending request.
+
+    Args:
+        approval: The approval request concerned.
+        user: The requester; only they may withdraw it.
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        The withdrawn request.
+    """
     now = now or timezone.now()
     problem = ""
     with transaction.atomic():
@@ -130,9 +194,18 @@ def consume(
 ) -> ApprovalRequest:
     """Use an approval to carry out its action, once.
 
-    Call this inside the transaction that performs the action. It checks that the approval
-    is for this action, belongs to the same person, is approved, is still in date and has not
-    been used, then marks it used.
+    Call this inside the transaction that performs the action. It checks that the approval is for
+    this action, belongs to the same person, is approved, is still in date and has not been used,
+    then marks it used.
+
+    Args:
+        approval: The approval request concerned.
+        user: The staff user carrying out the action.
+        action: The action being done; it must match the request.
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        The request, now marked as used.
     """
     now = now or timezone.now()
     approval = _lock(approval)
@@ -149,7 +222,14 @@ def consume(
 
 
 def expire_stale(now: datetime | None = None) -> int:
-    """Mark every request that ran out of time as expired. Returns how many changed."""
+    """Mark every request that ran out of time as expired. Returns how many changed.
+
+    Args:
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        Number of requests expired.
+    """
     now = now or timezone.now()
     count = 0
     stale = ApprovalRequest.objects.filter(

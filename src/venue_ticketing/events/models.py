@@ -24,4 +24,9 @@ class OutboxEvent(BaseModel):
         indexes = [models.Index(fields=["published_at", "created_at"])]
 
     def __str__(self) -> str:
+        """Show the event as its type.
+
+        Returns:
+            The event type.
+        """
         return self.type

@@ -22,11 +22,22 @@ class RequestObservabilityMiddleware:
     """Give each request an ID, log one line when it ends, and count it."""
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
-        """Keep the next step in the chain."""
+        """Keep the next step in the chain.
+
+        Args:
+            get_response: The next step in the middleware chain.
+        """
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
-        """Handle one request."""
+        """Handle one request.
+
+        Args:
+            request: The incoming Django request.
+
+        Returns:
+            The response, with the request ID header added.
+        """
         incoming = request.headers.get(REQUEST_ID_HEADER, "")
         request_id = incoming if _SAFE_ID.match(incoming) else uuid.uuid4().hex
         token = request_id_var.set(request_id)

@@ -46,15 +46,30 @@ class CancelQuote:
 
 
 def _value(items: list[OrderItem]) -> int:
+    """Add up the price of some order items.
+
+    Args:
+        items: Order items to add up.
+
+    Returns:
+        Total price of the items in minor units.
+    """
     return sum(item.price_minor for item in items)
 
 
 def site_cancel_quote(order: Order, now: datetime | None = None) -> CancelQuote:
     """Work out whether the buyer may cancel on the site, and how much comes back.
 
-    Uses the rules saved on the order at purchase, never today's settings, and only while the
-    tenant still has the policy on. The refund is a whole-number share of what was paid and
-    never more than the provider can still return.
+    Uses the rules saved on the order at purchase, never today's settings, and only while the tenant
+    still has the policy on. The refund is a whole-number share of what was paid and never more than
+    the provider can still return.
+
+    Args:
+        order: The order concerned.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        A quote saying whether cancelling is open, the refund share and the cut-off time.
     """
     now = now or db_now()
     if order.cancellation_rules is None or not TenantSettings.load().site_cancellation_enabled:
@@ -87,7 +102,15 @@ def site_cancel_quote(order: Order, now: datetime | None = None) -> CancelQuote:
 
 
 def postponement_offer(order: Order, now: datetime | None = None) -> dict[str, Any] | None:
-    """The refund a postponement offers this order right now, if any."""
+    """The refund a postponement offers this order right now, if any.
+
+    Args:
+        order: The order concerned.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        A dict describing the refund offer, or None when there is none.
+    """
     now = now or db_now()
     plan = order.occurrence.postponements.first()
     if (
@@ -111,7 +134,16 @@ def postponement_offer(order: Order, now: datetime | None = None) -> dict[str, A
 
 
 def start_buyer_request(order: Order, purpose: str, now: datetime | None = None) -> str:
-    """Check a buyer may ask, then make the code to email them. Raises if they may not."""
+    """Check a buyer may ask, then make the code to email them. Raises if they may not.
+
+    Args:
+        order: The order concerned.
+        purpose: What the code is for: cancel or postponement_refund.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The code to email the buyer.
+    """
     if purpose == OrderCode.CANCEL:
         quote = site_cancel_quote(order, now)
         if not quote.available:
@@ -124,7 +156,16 @@ def start_buyer_request(order: Order, purpose: str, now: datetime | None = None)
 
 
 def buyer_cancel(order_id: UUID, code: str, now: datetime | None = None) -> CancelQuote:
-    """The buyer cancels on the site under the rules saved with the order."""
+    """The buyer cancels on the site under the rules saved with the order.
+
+    Args:
+        order_id: Primary key of the order.
+        code: The six-digit code the buyer was emailed.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The quote that was applied (refund share and amount).
+    """
     now = now or db_now()
     order = Order.objects.select_related("occurrence").get(pk=order_id)
     codes.use_code(order, OrderCode.CANCEL, code, now)
@@ -146,7 +187,16 @@ def buyer_cancel(order_id: UUID, code: str, now: datetime | None = None) -> Canc
 def buyer_postponement_refund(
     order_id: UUID, code: str, now: datetime | None = None
 ) -> dict[str, Any]:
-    """The buyer takes the refund a postponement offered. One refund, however often they ask."""
+    """The buyer takes the refund a postponement offered. One refund, however often they ask.
+
+    Args:
+        order_id: Primary key of the order.
+        code: The six-digit code the buyer was emailed.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        A dict with the refund amount.
+    """
     now = now or db_now()
     order = Order.objects.select_related("occurrence").get(pk=order_id)
     codes.use_code(order, OrderCode.POSTPONEMENT_REFUND, code, now)
@@ -186,7 +236,21 @@ def _save_refund(
     items: list[OrderItem],
     approval_id: UUID | None = None,
 ) -> list[Refund]:
-    """Save the refund for cancelled seats, if there is anything to give back."""
+    """Save the refund for cancelled seats, if there is anything to give back.
+
+    Args:
+        order_id: Primary key of the order.
+        amount_minor: Amount to refund in minor units.
+        route: How the refund is classed: purchase_error, staff, postponement_offer or
+            site_policy.
+        actor: Staff user asking for it, or None for a buyer.
+        reason: Why the money goes back.
+        items: The cancelled order items the refund is for.
+        approval_id: Approval spent for the refund, if any.
+
+    Returns:
+        The refunds saved (empty when nothing is owed).
+    """
     if amount_minor <= 0:
         return []
     return refunds.create_refunds(
@@ -216,6 +280,20 @@ def staff_cancel(
 
     The cancellation stands even when the refund later fails at the provider. Call inside the
     transaction that checked the actor's permissions, so a refusal leaves nothing behind.
+
+    Args:
+        order_id: Primary key of the order.
+        seat_keys: Keys of the seats concerned (for example "A1").
+        actor: The staff user cancelling.
+        reason: Free-text reason, kept in the audit log and sent to buyers.
+        refund_minor: Refund to make together with the cancellation, in minor units; None means
+            no refund.
+        approval_id: ID of an approved request that lets a needs-approval role act; spent in the
+            same transaction.
+        now: The current time; passed in by tests, otherwise read from the database clock.
+
+    Returns:
+        The items cancelled and any refunds saved.
     """
     with transaction.atomic():
         items = cancellation.cancel_items(
@@ -235,14 +313,35 @@ def staff_refund(
     reason: str,
     approval_id: UUID | None = None,
 ) -> list[Refund]:
-    """A refund on its own. It does not cancel anything."""
+    """A refund on its own. It does not cancel anything.
+
+    Args:
+        order_id: Primary key of the order.
+        amount_minor: Amount to refund in minor units.
+        seat_keys: Keys of the seats concerned (for example "A1").
+        actor: The staff user refunding.
+        reason: Free-text reason, kept in the audit log and sent to buyers.
+        approval_id: ID of an approved request that lets a needs-approval role act; spent in the
+            same transaction.
+
+    Returns:
+        The refunds saved.
+    """
     return refunds.create_refunds(
         order_id, amount_minor, Refund.STAFF, actor, reason, seat_keys, approval_id
     )
 
 
 def default_refund(order: Order, seat_keys: list[str]) -> int:
-    """The amount the screen fills in: what is still owed for the chosen seats."""
+    """The amount the screen fills in: what is still owed for the chosen seats.
+
+    Args:
+        order: The order concerned.
+        seat_keys: Keys of the seats concerned (for example "A1").
+
+    Returns:
+        Amount in minor units still owed for those seats.
+    """
     wanted = set(seat_keys)
     items = [i for i in order.items.all() if not wanted or i.seat_key in wanted]
     owed = sum(i.price_minor - i.refunded_minor for i in items)

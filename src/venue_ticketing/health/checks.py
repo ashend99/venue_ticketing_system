@@ -5,7 +5,11 @@ from django.db import connection
 
 
 def check_database() -> bool:
-    """Return True when PostgreSQL answers a trivial query."""
+    """Return True when PostgreSQL answers a trivial query.
+
+    Returns:
+        True when the database answers.
+    """
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
@@ -16,7 +20,11 @@ def check_database() -> bool:
 
 
 def check_cache() -> bool:
-    """Return True when the cache (Redis in deployments) accepts a write and a read."""
+    """Return True when the cache (Redis in deployments) accepts a write and a read.
+
+    Returns:
+        True when the cache answers.
+    """
     try:
         cache.set("health:probe", "ok", timeout=5)
         return cache.get("health:probe") == "ok"

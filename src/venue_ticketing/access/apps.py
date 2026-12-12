@@ -7,7 +7,12 @@ from django.db.models.signals import post_migrate
 
 
 def _seed_roles(sender: AppConfig, **kwargs: Any) -> None:
-    """After migrations, make sure the built-in roles and every permission row exist."""
+    """After migrations, make sure the built-in roles and every permission row exist.
+
+    Args:
+        sender: The app config that finished migrating.
+        kwargs: Other signal arguments, ignored.
+    """
     from .services import ensure_builtin_roles
 
     ensure_builtin_roles()

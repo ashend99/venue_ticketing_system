@@ -31,20 +31,47 @@ class Enrolment:
 
 
 def _fernet() -> Fernet:
+    """Build the cipher from the configured encryption key.
+
+    Returns:
+        The cipher that protects authenticator secrets.
+    """
     return Fernet(settings.TOTP_ENCRYPTION_KEY.encode())
 
 
 def _secret_of(device: TotpDevice) -> str:
+    """Decrypt a device's stored secret.
+
+    Args:
+        device: The authenticator device.
+
+    Returns:
+        The plain authenticator secret.
+    """
     return _fernet().decrypt(device.secret_encrypted.encode()).decode()
 
 
 def _hash_code(code: str) -> str:
-    """Hash a recovery code. They are long random values, so a plain SHA-256 is enough."""
+    """Hash a recovery code. They are long random values, so a plain SHA-256 is enough.
+
+    Args:
+        code: The plain recovery code.
+
+    Returns:
+        The SHA-256 hash that is stored.
+    """
     return hashlib.sha256(code.strip().lower().replace("-", "").encode()).hexdigest()
 
 
 def has_confirmed_device(user: User) -> bool:
-    """Return True when the user has finished setting up an authenticator app."""
+    """Return True when the user has finished setting up an authenticator app.
+
+    Args:
+        user: The staff user concerned.
+
+    Returns:
+        True when a confirmed device exists.
+    """
     device = TotpDevice.objects.filter(user=user).first()
     return device is not None and device.is_confirmed
 
@@ -53,6 +80,12 @@ def begin_enrolment(user: User) -> Enrolment:
     """Start (or restart) setting up an authenticator app and return the secret to show.
 
     A confirmed device is never replaced here: changing it needs a separate, signed-in step.
+
+    Args:
+        user: The staff user concerned.
+
+    Returns:
+        The new secret and the link for the authenticator app.
     """
     existing = TotpDevice.objects.filter(user=user).first()
     if existing is not None and existing.is_confirmed:
@@ -69,7 +102,16 @@ def begin_enrolment(user: User) -> Enrolment:
 
 
 def _check_totp(device: TotpDevice, code: str, now: datetime) -> bool:
-    """Check a code against the device and refuse a code from a step already used."""
+    """Check a code against the device and refuse a code from a step already used.
+
+    Args:
+        device: The authenticator device to check against.
+        code: The code the user typed.
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        True when the code is right and not a repeat.
+    """
     totp = pyotp.TOTP(_secret_of(device), interval=TOTP_INTERVAL)
     code = code.strip().replace(" ", "")
     # Accept the current step and one either side, to allow for slightly wrong clocks.
@@ -85,7 +127,14 @@ def _check_totp(device: TotpDevice, code: str, now: datetime) -> bool:
 
 
 def _new_recovery_codes(user: User) -> list[str]:
-    """Replace the user's recovery codes with fresh ones and return them (shown once)."""
+    """Replace the user's recovery codes with fresh ones and return them (shown once).
+
+    Args:
+        user: The staff user concerned.
+
+    Returns:
+        The plain codes, to show once.
+    """
     RecoveryCode.objects.filter(user=user).delete()
     codes = []
     for _ in range(settings.RECOVERY_CODE_COUNT):
@@ -99,7 +148,16 @@ def _new_recovery_codes(user: User) -> list[str]:
 
 @transaction.atomic
 def confirm_enrolment(user: User, code: str, now: datetime | None = None) -> list[str]:
-    """Finish setting up the app with a first valid code. Returns the recovery codes, once."""
+    """Finish setting up the app with a first valid code. Returns the recovery codes, once.
+
+    Args:
+        user: The staff user concerned.
+        code: The code the user typed.
+        now: The current time; passed in by tests, otherwise read from the clock.
+
+    Returns:
+        The plain recovery codes, shown once.
+    """
     moment = now or timezone.now()
     device = TotpDevice.objects.select_for_update().filter(user=user).first()
     if device is None or device.is_confirmed:
@@ -113,7 +171,13 @@ def confirm_enrolment(user: User, code: str, now: datetime | None = None) -> lis
 
 @transaction.atomic
 def verify_second_step(user: User, code: str, now: datetime | None = None) -> None:
-    """Accept a one-time code or an unused recovery code, or raise ``SecondStepError``."""
+    """Accept a one-time code or an unused recovery code, or raise ``SecondStepError``.
+
+    Args:
+        user: The staff user concerned.
+        code: The code the user typed.
+        now: The current time; passed in by tests, otherwise read from the clock.
+    """
     moment = now or timezone.now()
     device = TotpDevice.objects.select_for_update().filter(user=user).first()
     if device is None or not device.is_confirmed:

@@ -47,11 +47,24 @@ class AuditListView(ListAPIView[AuditEntry]):
 
     @extend_schema(responses=AuditEntrySerializer(many=True))
     def get(self, request: Any, *args: Any, **kwargs: Any) -> Any:
-        """Return one page of entries."""
+        """Return one page of entries.
+
+        Args:
+            request: The incoming DRF request.
+            args: Extra positional arguments from the router.
+            kwargs: Extra keyword arguments from the router.
+
+        Returns:
+            One page of audit entries.
+        """
         return super().get(request, *args, **kwargs)
 
     def get_queryset(self) -> QuerySet[AuditEntry]:
-        """Apply the optional filters from the query string."""
+        """Apply the optional filters from the query string.
+
+        Returns:
+            The filtered audit entries.
+        """
         entries = AuditEntry.objects.all()
         params = self.request.query_params
         if action := params.get("action"):

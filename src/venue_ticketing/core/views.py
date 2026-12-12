@@ -18,5 +18,12 @@ class DisplaySettingsView(APIView):
 
     @extend_schema(responses=DisplaySettingsSerializer)
     def get(self, request: Request) -> Response:
-        """Return the tenant's display settings."""
+        """Return the tenant's display settings.
+
+        Args:
+            request: The incoming DRF request.
+
+        Returns:
+            The tenant name, currency and time zone.
+        """
         return Response(DisplaySettingsSerializer(TenantSettings.load()).data)
