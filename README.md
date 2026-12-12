@@ -5,8 +5,17 @@ Framework, Celery, PostgreSQL) and the web frontend in `frontend/`.
 
 ## Getting started
 
-Requirements: [uv](https://docs.astral.sh/uv/), Node 22 or newer, and Docker (only for the
-container sandbox).
+Requirements: [uv](https://docs.astral.sh/uv/), Node 22 or newer, PostgreSQL 16, and Docker (only
+for the container sandbox).
+
+One-time database setup (run in `psql` as the `postgres` user, choosing your own password):
+
+```sql
+CREATE ROLE venue LOGIN PASSWORD 'choose-a-password' CREATEDB;
+CREATE DATABASE venue_ticketing OWNER venue;
+```
+
+`CREATEDB` lets the test runner create its own temporary test database.
 
 ```bash
 cp .env.example .env          # then edit the values

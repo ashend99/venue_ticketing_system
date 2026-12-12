@@ -8,7 +8,7 @@ project:
 versions:
   python: "3.12"
   django: "5.2 LTS"
-  postgres: "17"
+  postgres: "16"
   redis: "7"
   node: "22"
 

@@ -10,6 +10,6 @@ SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_HSTS_SECONDS = 31536000
 
-# Deployments run on PostgreSQL only. Refuse to start on the SQLite development fallback.
+# Guard against a copied development URL: deployments run on PostgreSQL only.
 if "postgresql" not in DATABASES["default"]["ENGINE"]:  # noqa: F405
     raise ImproperlyConfigured("DATABASE_URL must point to PostgreSQL in production.")

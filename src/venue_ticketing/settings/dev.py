@@ -1,7 +1,6 @@
 """Settings for local development.
 
-Uses a SQLite file by default so a new machine runs without any database service.
-Set ``DATABASE_URL`` to a PostgreSQL URL to develop against PostgreSQL instead.
+Runs against the PostgreSQL named in ``DATABASE_URL`` (see ``.env.example``).
 """
 
 import os

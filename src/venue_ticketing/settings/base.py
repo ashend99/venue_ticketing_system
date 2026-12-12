@@ -57,9 +57,8 @@ TEMPLATES = [
     },
 ]
 
-# Local development falls back to a SQLite file inside the project. Tests and deployed
-# environments must set DATABASE_URL to PostgreSQL (prod.py refuses anything else).
-DATABASES = {"default": env.db("DATABASE_URL", default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}")}
+# PostgreSQL only, in development too, so locking and constraints behave as in production.
+DATABASES = {"default": env.db("DATABASE_URL")}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Redis is the Celery broker and the cache.
