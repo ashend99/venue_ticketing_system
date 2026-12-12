@@ -31,10 +31,13 @@ INSTALLED_APPS = [
     "venue_ticketing.accounts",
     "venue_ticketing.audit",
     "venue_ticketing.approvals",
+    "venue_ticketing.events",
+    "venue_ticketing.observability",
     "venue_ticketing.health",
 ]
 
 MIDDLEWARE = [
+    "venue_ticketing.observability.middleware.RequestObservabilityMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -134,12 +137,27 @@ USE_TZ = True
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    "filters": {"request_id": {"()": "venue_ticketing.observability.context.RequestIdFilter"}},
     "formatters": {
         "json": {
             "()": "pythonjsonlogger.json.JsonFormatter",
-            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+            "format": "%(asctime)s %(levelname)s %(name)s %(request_id)s %(message)s",
         },
     },
-    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "json"}},
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "json",
+            "filters": ["request_id"],
+        }
+    },
     "root": {"handlers": ["console"], "level": env("LOG_LEVEL", default="INFO")},
+}
+
+# Metrics endpoint: off unless a token is set. The tenant's collector sends this token.
+METRICS_TOKEN = env("METRICS_TOKEN", default="")
+
+# Deliver outbox events every few seconds (run with ``celery -A venue_ticketing beat``).
+CELERY_BEAT_SCHEDULE = {
+    "publish-outbox-events": {"task": "events.publish_pending", "schedule": 5.0},
 }
