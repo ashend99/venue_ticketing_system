@@ -481,3 +481,33 @@ sequenceDiagram
     A->>D: reserved seats, then held, then order, then sold
     Note over D: a second convert finds no seats and is refused
 ```
+
+## Phase 7: scanner and entry (flow 05, scanning half)
+
+| Action | URL | Who |
+|---|---|---|
+| Make a pairing code, list devices | `POST/GET /api/v1/admin/scanners` | `scanner.manage` |
+| Revoke a device | `POST /api/v1/admin/scanners/<id>/revoke` | `scanner.manage` |
+| Pair a device | `POST /api/v1/scanner/pair` (`{"code": ...}`) | the one-time code |
+| Today's showings | `GET /api/v1/scan/occurrences` | device token |
+| Check without using | `POST /api/v1/scan/validate` | device token |
+| Admit once | `POST /api/v1/scan/redeem` (`{"occurrence", "token"}`) | device token |
+| Find a ticket | `GET /api/v1/admin/tickets?q=` | `ticket.admit_manual` |
+| Admit by hand | `POST /api/v1/admin/tickets/<id>/admit` (`{"reason"}`) | `ticket.admit_manual` |
+
+The device token goes in `Authorization: Device <token>`. The scanner page is `/scan` in the web app. Entry opens `entry_opens_minutes` (a tenant setting, default 120) before the start and closes when the showing ends.
+
+```mermaid
+flowchart TD
+    T["Code read from the QR"] --> S{"Signature valid, ticket exists?"}
+    S -- no --> R1["Refused: unknown (logged)"]
+    S -- yes --> K{"This showing?"}
+    K -- no --> R2["Refused: wrong showing, shows which"]
+    K -- yes --> P{"Showing still running?"}
+    P -- no --> R5["Refused: cancelled or postponed"]
+    P -- yes --> W{"Entry window open?"}
+    W -- no --> R3["Refused: not open yet / closed"]
+    W -- yes --> V{"One conditional update: still valid?"}
+    V -- no --> R4["Refused: void, or already used with first time"]
+    V -- yes --> OK["Accepted: marked used, seat shown"]
+```

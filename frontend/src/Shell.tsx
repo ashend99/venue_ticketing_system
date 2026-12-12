@@ -9,6 +9,7 @@ import LayoutsScreen from './screens/LayoutsScreen'
 import OrdersScreen from './screens/OrdersScreen'
 import PrintedTicketsScreen from './screens/PrintedTicketsScreen'
 import ReservationsScreen from './screens/ReservationsScreen'
+import ScannersScreen from './screens/ScannersScreen'
 import SetupScreen from './screens/SetupScreen'
 import StaffScreen from './screens/StaffScreen'
 
@@ -37,6 +38,12 @@ const MENU: MenuItem[] = [
     label: 'Printed tickets',
     needs: ['order.sell_desk'],
     screen: PrintedTicketsScreen,
+  },
+  {
+    key: 'scanners',
+    label: 'Scanners',
+    needs: ['scanner.manage', 'ticket.admit_manual'],
+    screen: ScannersScreen,
   },
   { key: 'approvals', label: 'Approvals', screen: ApprovalsScreen },
   {

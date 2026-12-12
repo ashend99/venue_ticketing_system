@@ -88,3 +88,26 @@ td {
     border: 1px solid #000;
   }
 }
+.scanner {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 12px;
+}
+.scanner video {
+  width: 100%;
+  background: #000;
+  min-height: 160px;
+}
+.scan-ok,
+.scan-no {
+  padding: 16px;
+  margin-top: 12px;
+  color: #fff;
+  border-radius: 6px;
+}
+.scan-ok {
+  background: #1b7f3b;
+}
+.scan-no {
+  background: #a4262c;
+}

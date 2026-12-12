@@ -31,6 +31,7 @@ EDITABLE_FIELDS = (
     "staff_hold_minutes",
     "staff_hold_max_seats",
     "ticket_paper_size",
+    "entry_opens_minutes",
     "site_cancellation_enabled",
     "site_cancellation_rules",
 )

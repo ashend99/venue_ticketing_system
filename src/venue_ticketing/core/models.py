@@ -125,6 +125,8 @@ class TenantSettings(BaseModel):
     # Desk and phone sales: a staff hold belongs to the staff member, and has its own limits.
     staff_hold_minutes = models.PositiveIntegerField(default=15)
     staff_hold_max_seats = models.PositiveIntegerField(default=50)
+    # Entry opens this long before a showing starts, and closes when it ends.
+    entry_opens_minutes = models.PositiveIntegerField(default=120)
     # The paper size for printed tickets.
     PAPER_SIZES = [("a4", "A4"), ("a5", "A5"), ("roll", "Narrow roll")]
     ticket_paper_size = models.CharField(max_length=4, choices=PAPER_SIZES, default="a4")

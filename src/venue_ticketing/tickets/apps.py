@@ -8,3 +8,7 @@ class TicketsConfig(AppConfig):
 
     name = "venue_ticketing.tickets"
     label = "tickets"
+
+    def ready(self) -> None:
+        """Register the scanner header with the API schema generator."""
+        from . import schema  # noqa: F401

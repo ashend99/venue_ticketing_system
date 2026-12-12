@@ -20,6 +20,7 @@ export default function SetupScreen() {
       time_zone: String(next.settings.time_zone ?? ''),
       staff_hold_minutes: String(next.settings.staff_hold_minutes ?? '15'),
       staff_hold_max_seats: String(next.settings.staff_hold_max_seats ?? '50'),
+      entry_opens_minutes: String(next.settings.entry_opens_minutes ?? '120'),
       ticket_paper_size: String(next.settings.ticket_paper_size ?? 'a4'),
     })
   }, [])
@@ -93,6 +94,7 @@ export default function SetupScreen() {
             {field('terms_text', 'Terms and refund conditions', true)}
             {field('staff_hold_minutes', 'Minutes staff can hold seats')}
             {field('staff_hold_max_seats', 'Most seats a staff hold can have')}
+            {field('entry_opens_minutes', 'Minutes before the start that entry opens')}
             <label>
               Printed ticket size
               <select

@@ -3,6 +3,7 @@ import BuyerEventPage from './BuyerEventPage'
 import FakePayPage from './FakePayPage'
 import MyTicketsPage from './MyTicketsPage'
 import OrderPage from './OrderPage'
+import ScannerPage from './ScannerPage'
 import Shell from './Shell'
 import SignInScreen from './screens/SignInScreen'
 import './app.css'
@@ -21,6 +22,7 @@ export default function App() {
   const order = window.location.pathname.match(/^\/orders\/([0-9a-f-]{36})$/)
   const token = new URLSearchParams(window.location.search).get('token') ?? ''
   if (order) return <OrderPage orderId={order[1]} token={token} />
+  if (window.location.pathname === '/scan') return <ScannerPage />
   if (window.location.pathname === '/my-tickets') return <MyTicketsPage token={token} />
   const pay = window.location.pathname.match(/^\/pay\/fake\/([\w-]+)$/)
   if (pay) return <FakePayPage sessionId={pay[1]} />

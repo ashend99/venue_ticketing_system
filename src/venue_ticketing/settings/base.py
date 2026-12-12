@@ -118,6 +118,7 @@ REST_FRAMEWORK = {
         "hold": "30/min",
         "email_link": "5/min",
         "browse": "300/min",
+        "scanner_pair": "10/min",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
