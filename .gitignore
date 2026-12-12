@@ -1,0 +1,47 @@
+# Secrets and local configuration: never commit these. Commit .env.example instead.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# uv and Python environments (created by sourceme.sh)
+.venv/
+.uv_cache/
+.uv_python/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Test, lint and type-check output
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Django
+*.sqlite3
+/media/
+/staticfiles/
+local_settings.py
+
+# Frontend
+node_modules/
+frontend/dist/
+.vite/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local data and logs
+*.log
+/data/
