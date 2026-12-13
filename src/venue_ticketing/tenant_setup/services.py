@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.core.validators import validate_email
+from django.db import models, transaction
 from django.utils import timezone
 
 from venue_ticketing.accounts.models import User
@@ -38,6 +39,32 @@ EDITABLE_FIELDS = (
     "site_cancellation_enabled",
     "site_cancellation_rules",
 )
+
+
+# What each setting is called on screen, so a refusal names the field the person sees.
+LABELS = {
+    "tenant_name": "Name",
+    "support_email": "Support email",
+    "terms_text": "Terms and refund conditions",
+    "time_zone": "Time zone",
+    "currency_code": "Currency",
+    "currency_symbol": "Currency symbol",
+    "symbol_position": "Symbol position",
+    "symbol_space": "Space after the symbol",
+    "thousands_separator": "Thousands separator",
+    "decimal_separator": "Decimal separator",
+    "price_difference_mode": "Price difference",
+    "seat_change_hold_minutes": "Minutes a seat change is held",
+    "staff_hold_minutes": "Minutes staff can hold seats",
+    "staff_hold_max_seats": "Most seats a staff hold can have",
+    "ticket_paper_size": "Printed ticket size",
+    "daily_report_enabled": "Daily report email",
+    "daily_report_hour": "Daily report hour",
+    "daily_report_recipients": "Daily report recipients",
+    "entry_opens_minutes": "Minutes before the start that entry opens",
+    "site_cancellation_enabled": "Online cancelling",
+    "site_cancellation_rules": "Cancellation windows",
+}
 
 
 class SetupError(Exception):
@@ -150,6 +177,53 @@ def go_live(user: User) -> TenantSettings:
     return settings
 
 
+def _coerce(name: str, value: Any) -> Any:
+    """Turn a value as sent (often text) into the type the setting needs.
+
+    Args:
+        name: The setting name.
+        value: The value as sent.
+
+    Returns:
+        The value as a bool or int where the setting needs one, otherwise unchanged.
+    """
+    field = TenantSettings._meta.get_field(name)
+    label = LABELS[name]
+    if isinstance(field, models.BooleanField):
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
+        if not isinstance(value, bool):
+            raise SetupError(f"{label}: choose on or off.")
+    elif isinstance(field, models.IntegerField) and not isinstance(value, int):
+        try:
+            return int(str(value).strip())
+        except ValueError:
+            raise SetupError(f"{label}: enter a whole number.") from None
+    return value
+
+
+def _clean_recipients(text: str) -> str:
+    """Check a list of email addresses and tidy it to one lower-case address per line.
+
+    Args:
+        text: Addresses separated by commas, spaces or new lines.
+
+    Returns:
+        The addresses, one per line, without repeats.
+    """
+    found: list[str] = []
+    for part in text.replace(",", " ").split():
+        try:
+            validate_email(part)
+        except ValidationError:
+            raise SetupError(
+                f"{LABELS['daily_report_recipients']}: {part} is not a valid email address."
+            ) from None
+        if part.lower() not in found:
+            found.append(part.lower())
+    return "\n".join(found)
+
+
 @transaction.atomic
 def update_settings(user: User, values: dict[str, Any]) -> TenantSettings:
     """Change the organisation's settings. Validated like the admin would.
@@ -166,15 +240,26 @@ def update_settings(user: User, values: dict[str, Any]) -> TenantSettings:
     if unknown:
         raise SetupError(f"Cannot change: {', '.join(sorted(unknown))}.")
     changed = {}
-    for field, value in values.items():
+    for field, raw in values.items():
+        value = _coerce(field, raw)
+        if field == "daily_report_recipients":
+            value = _clean_recipients(str(value))
         if getattr(settings, field) != value:
             changed[field] = value
             setattr(settings, field, value)
+    if "terms_text" in changed:
+        # A new version number lets each order show which terms the buyer accepted.
+        current = settings.terms_version
+        settings.terms_version = str(int(current) + 1) if current.isdigit() else "1"
     if changed:
         try:
             settings.full_clean()
         except ValidationError as error:
-            messages = [m for group in error.message_dict.values() for m in group]
+            messages = [
+                (f"{LABELS.get(key, key)}: {m}" if key in LABELS else m)
+                for key, group in error.message_dict.items()
+                for m in group
+            ]
             raise SetupError("; ".join(messages)) from error
         settings.save()
         record(

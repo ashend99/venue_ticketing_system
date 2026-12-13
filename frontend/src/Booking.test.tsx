@@ -526,3 +526,57 @@ describe('cancelling and postponements', () => {
     expect(await screen.findByText(/The new date is not known yet/)).toBeInTheDocument()
   })
 })
+
+describe('terms at checkout', () => {
+  const withTerms = (extra: Record<string, unknown>) => ({
+    ...bookingRoutes,
+    'GET /display-settings': () => ({
+      json: { tenant_name: 'Riverside', time_zone: 'UTC', ...extra },
+    }),
+    'GET /holds/current': () => ({ json: hold }),
+  })
+
+  it('shows the terms and the cancellation windows before the buyer accepts', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    mockApi(
+      withTerms({
+        terms_text: 'No refunds after entry.',
+        site_cancellation_enabled: true,
+        site_cancellation_rules: [
+          { hours_before: 72, percent: 100 },
+          { hours_before: 24, percent: 50 },
+        ],
+      }),
+    )
+    render(<App />)
+    expect(await screen.findByText('Read the terms and refund conditions')).toBeInTheDocument()
+    expect(screen.getByText('No refunds after entry.')).toBeInTheDocument()
+    const windows = screen.getByRole('list', { name: 'Cancellation windows' })
+    expect(windows).toHaveTextContent('Full refund if you cancel at least 72 hours before')
+    expect(windows).toHaveTextContent('50% refund if you cancel at least 24 hours before')
+  })
+
+  it('says cancelling is not offered online, and who to contact', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    mockApi(withTerms({ terms_text: 'Be kind.', support_email: 'help@example.com' }))
+    render(<App />)
+    expect(await screen.findByText(/You cannot cancel online\./)).toHaveTextContent(
+      'Contact help@example.com',
+    )
+  })
+
+  it('does not add a terms section when the tenant has none', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    mockApi(withTerms({}))
+    render(<App />)
+    await screen.findByLabelText('I accept the terms')
+    expect(screen.queryByText('Read the terms and refund conditions')).toBeNull()
+  })
+
+  it('does not name a contact when there is no support email', async () => {
+    window.history.pushState({}, '', `/events/${ID}`)
+    mockApi(withTerms({ terms_text: 'Be kind.' }))
+    render(<App />)
+    expect(await screen.findByText('You cannot cancel online.')).toBeInTheDocument()
+  })
+})

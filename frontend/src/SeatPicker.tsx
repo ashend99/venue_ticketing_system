@@ -1,9 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { api, ApiError } from './api'
-import type { AvailabilityInfo, HoldInfo, OrderInfo, PublicLayout } from './types'
+import type {
+  AvailabilityInfo,
+  CancellationWindow,
+  HoldInfo,
+  OrderInfo,
+  PublicLayout,
+} from './types'
+import { useDisplaySettings } from './useDisplaySettings'
 
 const POLL_MS = 5000
+
+/** One plain sentence for a cancellation window, for example "Full refund until 72 hours before". */
+function describeWindow(w: CancellationWindow): string {
+  const refund = w.percent >= 100 ? 'Full refund' : `${w.percent}% refund`
+  return `${refund} if you cancel at least ${w.hours_before} hours before the start`
+}
 
 interface Props {
   occurrenceId: string
@@ -19,6 +32,12 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
   const [error, setError] = useState('')
   const [form, setForm] = useState({ email: '', name: '', terms: false, marketing: false })
   const [busy, setBusy] = useState(false)
+  const {
+    terms_text: terms,
+    site_cancellation_enabled: canCancel,
+    site_cancellation_rules: rules,
+    support_email: support,
+  } = useDisplaySettings()
 
   useEffect(() => {
     api<PublicLayout>('GET', `/layouts/${layoutId}`).then(setLayout, () =>
@@ -145,6 +164,24 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
           Name (optional)
           <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         </label>
+        {(terms || canCancel) && (
+          <details>
+            <summary>Read the terms and refund conditions</summary>
+            {terms && <p className="terms">{terms}</p>}
+            {canCancel && rules && rules.length > 0 ? (
+              <ul aria-label="Cancellation windows">
+                {rules.map((w) => (
+                  <li key={w.hours_before}>{describeWindow(w)}</li>
+                ))}
+              </ul>
+            ) : (
+              <p>
+                You cannot cancel online.
+                {support && ` Contact ${support} if you need help.`}
+              </p>
+            )}
+          </details>
+        )}
         <label>
           <input
             type="checkbox"

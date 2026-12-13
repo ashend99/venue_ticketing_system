@@ -12,7 +12,9 @@ from rest_framework.views import APIView
 from venue_ticketing.access.permissions import has_action
 from venue_ticketing.accounts.models import User
 from venue_ticketing.core.api_errors import guarded
+from venue_ticketing.core.currency import currency_options
 from venue_ticketing.core.models import TenantSettings
+from venue_ticketing.core.timeutils import time_zone_options
 
 from . import services
 from .services import SetupError
@@ -39,6 +41,8 @@ def _state() -> dict[str, Any]:
             for i in services.checklist()
         ],
         "settings": {field: getattr(settings, field) for field in services.EDITABLE_FIELDS},
+        # The choices for the drop-down menus.
+        "options": {"time_zones": time_zone_options(), "currencies": currency_options()},
     }
 
 

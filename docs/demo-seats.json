@@ -1,0 +1,158 @@
+{
+ "sections": [
+  {
+   "key": "A",
+   "name": "Front"
+  },
+  {
+   "key": "B",
+   "name": "Back"
+  }
+ ],
+ "seats": [
+  {
+   "seat_key": "A1",
+   "section": "A",
+   "row": "A",
+   "number": "1"
+  },
+  {
+   "seat_key": "A2",
+   "section": "A",
+   "row": "A",
+   "number": "2"
+  },
+  {
+   "seat_key": "A3",
+   "section": "A",
+   "row": "A",
+   "number": "3"
+  },
+  {
+   "seat_key": "A4",
+   "section": "A",
+   "row": "A",
+   "number": "4"
+  },
+  {
+   "seat_key": "A5",
+   "section": "A",
+   "row": "A",
+   "number": "5"
+  },
+  {
+   "seat_key": "A6",
+   "section": "A",
+   "row": "A",
+   "number": "6"
+  },
+  {
+   "seat_key": "A7",
+   "section": "A",
+   "row": "A",
+   "number": "7"
+  },
+  {
+   "seat_key": "A8",
+   "section": "A",
+   "row": "A",
+   "number": "8"
+  },
+  {
+   "seat_key": "B1",
+   "section": "B",
+   "row": "B",
+   "number": "1"
+  },
+  {
+   "seat_key": "B2",
+   "section": "B",
+   "row": "B",
+   "number": "2"
+  },
+  {
+   "seat_key": "B3",
+   "section": "B",
+   "row": "B",
+   "number": "3"
+  },
+  {
+   "seat_key": "B4",
+   "section": "B",
+   "row": "B",
+   "number": "4"
+  },
+  {
+   "seat_key": "B5",
+   "section": "B",
+   "row": "B",
+   "number": "5"
+  },
+  {
+   "seat_key": "B6",
+   "section": "B",
+   "row": "B",
+   "number": "6"
+  },
+  {
+   "seat_key": "B7",
+   "section": "B",
+   "row": "B",
+   "number": "7"
+  },
+  {
+   "seat_key": "B8",
+   "section": "B",
+   "row": "B",
+   "number": "8"
+  },
+  {
+   "seat_key": "C1",
+   "section": "B",
+   "row": "C",
+   "number": "1"
+  },
+  {
+   "seat_key": "C2",
+   "section": "B",
+   "row": "C",
+   "number": "2"
+  },
+  {
+   "seat_key": "C3",
+   "section": "B",
+   "row": "C",
+   "number": "3"
+  },
+  {
+   "seat_key": "C4",
+   "section": "B",
+   "row": "C",
+   "number": "4"
+  },
+  {
+   "seat_key": "C5",
+   "section": "B",
+   "row": "C",
+   "number": "5"
+  },
+  {
+   "seat_key": "C6",
+   "section": "B",
+   "row": "C",
+   "number": "6"
+  },
+  {
+   "seat_key": "C7",
+   "section": "B",
+   "row": "C",
+   "number": "7"
+  },
+  {
+   "seat_key": "C8",
+   "section": "B",
+   "row": "C",
+   "number": "8"
+  }
+ ]
+}

@@ -557,3 +557,18 @@ fieldset button:disabled {
   border-radius: 16px;
   box-shadow: 0 10px 40px rgb(16 24 40 / 10%);
 }
+
+.terms {
+  white-space: pre-wrap;
+}
+details {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  background: #f9fafb;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}

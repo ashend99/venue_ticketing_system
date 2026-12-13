@@ -19,3 +19,7 @@ SECOND_STEP_ENABLED = False
 # and exports happen during the request. Scheduled jobs (hold expiry, summaries) do not run.
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 CELERY_TASK_ALWAYS_EAGER = True
+
+# The frontend dev server (Vite) runs on its own port and forwards /api here, so the browser's
+# Origin is the frontend's address.
+CSRF_TRUSTED_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]

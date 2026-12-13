@@ -2,30 +2,63 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { api, ApiError } from '../api'
-import type { SetupState } from '../types'
+import type { CancellationWindow, SetupState } from '../types'
 
-/** The setup checklist, the organisation form and the go-live button. */
+/** Everything the form edits, in the types the server wants (numbers stay numbers). */
+interface Form {
+  tenant_name: string
+  support_email: string
+  time_zone: string
+  currency_code: string
+  currency_symbol: string
+  symbol_position: string
+  terms_text: string
+  site_cancellation_enabled: boolean
+  site_cancellation_rules: CancellationWindow[]
+  staff_hold_minutes: string
+  staff_hold_max_seats: string
+  entry_opens_minutes: string
+  daily_report_enabled: boolean
+  daily_report_hour: string
+  daily_report_recipients: string
+  ticket_paper_size: string
+}
+
+const text = (value: unknown, fallback = '') => (value == null ? fallback : String(value))
+
+function toForm(settings: SetupState['settings']): Form {
+  return {
+    tenant_name: text(settings.tenant_name),
+    support_email: text(settings.support_email),
+    time_zone: text(settings.time_zone),
+    currency_code: text(settings.currency_code, 'LKR'),
+    currency_symbol: text(settings.currency_symbol, 'Rs.'),
+    symbol_position: text(settings.symbol_position, 'before'),
+    terms_text: text(settings.terms_text),
+    site_cancellation_enabled: settings.site_cancellation_enabled === true,
+    site_cancellation_rules: Array.isArray(settings.site_cancellation_rules)
+      ? settings.site_cancellation_rules
+      : [],
+    staff_hold_minutes: text(settings.staff_hold_minutes, '15'),
+    staff_hold_max_seats: text(settings.staff_hold_max_seats, '50'),
+    entry_opens_minutes: text(settings.entry_opens_minutes, '120'),
+    daily_report_enabled: settings.daily_report_enabled === true,
+    daily_report_hour: text(settings.daily_report_hour, '8'),
+    daily_report_recipients: text(settings.daily_report_recipients),
+    ticket_paper_size: text(settings.ticket_paper_size, 'a4'),
+  }
+}
+
+/** The setup checklist, the organisation settings and the go-live button. */
 export default function SetupScreen() {
   const [state, setState] = useState<SetupState | null>(null)
-  const [form, setForm] = useState<Record<string, string>>({})
+  const [form, setForm] = useState<Form | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
   const apply = useCallback((next: SetupState) => {
     setState(next)
-    setForm({
-      tenant_name: String(next.settings.tenant_name ?? ''),
-      support_email: String(next.settings.support_email ?? ''),
-      terms_text: String(next.settings.terms_text ?? ''),
-      time_zone: String(next.settings.time_zone ?? ''),
-      staff_hold_minutes: String(next.settings.staff_hold_minutes ?? '15'),
-      staff_hold_max_seats: String(next.settings.staff_hold_max_seats ?? '50'),
-      entry_opens_minutes: String(next.settings.entry_opens_minutes ?? '120'),
-      daily_report_enabled: String(next.settings.daily_report_enabled ?? false),
-      daily_report_hour: String(next.settings.daily_report_hour ?? '8'),
-      daily_report_recipients: String(next.settings.daily_report_recipients ?? ''),
-      ticket_paper_size: String(next.settings.ticket_paper_size ?? 'a4'),
-    })
+    setForm(toForm(next.settings))
   }, [])
   const fail = (caught: unknown) =>
     setError(caught instanceof ApiError ? caught.message : 'Could not load setup.')
@@ -47,23 +80,53 @@ export default function SetupScreen() {
 
   function save(event: FormEvent) {
     event.preventDefault()
-    void send(() => api<SetupState>('PATCH', '/admin/setup', form), 'Saved.')
+    if (form) void send(() => api<SetupState>('PATCH', '/admin/setup', form), 'Saved.')
   }
 
-  const field = (name: string, label: string, multiline = false) => (
+  if (!state || !form) {
+    return (
+      <section>
+        <h1>Setup</h1>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    )
+  }
+
+  const set = <K extends keyof Form>(name: K, value: Form[K]) => setForm({ ...form, [name]: value })
+  const options = state.options
+  // A saved value that is not in the list (an older setting) stays selectable.
+  const zones = options?.time_zones.includes(form.time_zone)
+    ? options.time_zones
+    : [form.time_zone, ...(options?.time_zones ?? [])]
+  const currencies = options?.currencies ?? []
+
+  function changeCurrency(code: string) {
+    const known = currencies.find((c) => c.code === code)
+    setForm({
+      ...form!,
+      currency_code: code,
+      currency_symbol: known?.symbol ?? form!.currency_symbol,
+    })
+  }
+
+  function changeWindow(index: number, change: Partial<CancellationWindow>) {
+    set(
+      'site_cancellation_rules',
+      form!.site_cancellation_rules.map((w, i) => (i === index ? { ...w, ...change } : w)),
+    )
+  }
+
+  const numberField = (name: keyof Form, label: string, min: number, max?: number) => (
     <label>
       {label}
-      {multiline ? (
-        <textarea
-          value={form[name] ?? ''}
-          onChange={(e) => setForm({ ...form, [name]: e.target.value })}
-        />
-      ) : (
-        <input
-          value={form[name] ?? ''}
-          onChange={(e) => setForm({ ...form, [name]: e.target.value })}
-        />
-      )}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={1}
+        value={String(form[name])}
+        onChange={(e) => set(name, e.target.value as never)}
+      />
     </label>
   )
 
@@ -72,69 +135,194 @@ export default function SetupScreen() {
       <h1>Setup</h1>
       {message && <p role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}
-      {state && (
-        <>
-          <p>
-            {state.live ? 'You are live.' : 'Until you go live, the website shows "coming soon".'}
-          </p>
-          <ul aria-label="Setup checklist">
-            {state.items.map((item) => (
-              <li key={item.key}>
-                <strong>{item.done ? '✓' : '○'}</strong> {item.label}
-                {item.required ? '' : ' (optional)'}
-                {!item.available && ' — comes later'}
-                <br />
-                <small>{item.hint}</small>
-              </li>
+      <p>{state.live ? 'You are live.' : 'Until you go live, the website shows "coming soon".'}</p>
+      <ul aria-label="Setup checklist">
+        {state.items.map((item) => (
+          <li key={item.key}>
+            <strong>{item.done ? '✓' : '○'}</strong> {item.label}
+            {item.required ? '' : ' (optional)'}
+            {!item.available && ' — comes later'}
+            <br />
+            <small>{item.hint}</small>
+          </li>
+        ))}
+      </ul>
+
+      <form onSubmit={save}>
+        <h2>Organisation</h2>
+        <label>
+          Name
+          <input value={form.tenant_name} onChange={(e) => set('tenant_name', e.target.value)} />
+        </label>
+        <label>
+          Support email
+          <input
+            type="email"
+            value={form.support_email}
+            onChange={(e) => set('support_email', e.target.value)}
+          />
+        </label>
+        <label>
+          Time zone
+          <select value={form.time_zone} onChange={(e) => set('time_zone', e.target.value)}>
+            {zones.map((zone) => (
+              <option key={zone} value={zone}>
+                {zone}
+              </option>
             ))}
-          </ul>
+          </select>
+        </label>
+        <label>
+          Currency
+          <select value={form.currency_code} onChange={(e) => changeCurrency(e.target.value)}>
+            {currencies.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.code} ({c.symbol})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Currency symbol
+          <input
+            value={form.currency_symbol}
+            onChange={(e) => set('currency_symbol', e.target.value)}
+          />
+        </label>
+        <label>
+          Symbol position
+          <select
+            value={form.symbol_position}
+            onChange={(e) => set('symbol_position', e.target.value)}
+          >
+            <option value="before">Before the number</option>
+            <option value="after">After the number</option>
+          </select>
+        </label>
 
-          <form onSubmit={save}>
-            <h2>Organisation</h2>
-            {field('tenant_name', 'Name')}
-            {field('support_email', 'Support email')}
-            {field('time_zone', 'Time zone')}
-            {field('terms_text', 'Terms and refund conditions', true)}
-            {field('staff_hold_minutes', 'Minutes staff can hold seats')}
-            {field('staff_hold_max_seats', 'Most seats a staff hold can have')}
-            {field('entry_opens_minutes', 'Minutes before the start that entry opens')}
-            <label>
-              Daily report email
-              <select
-                value={form.daily_report_enabled ?? 'false'}
-                onChange={(e) => setForm({ ...form, daily_report_enabled: e.target.value })}
-              >
-                <option value="false">Off</option>
-                <option value="true">On</option>
-              </select>
-            </label>
-            {field('daily_report_hour', 'Send after this hour (0 to 23)')}
-            {field('daily_report_recipients', 'Send the daily report to', true)}
-            <label>
-              Printed ticket size
-              <select
-                value={form.ticket_paper_size ?? 'a4'}
-                onChange={(e) => setForm({ ...form, ticket_paper_size: e.target.value })}
-              >
-                <option value="a4">A4</option>
-                <option value="a5">A5</option>
-                <option value="roll">Narrow roll</option>
-              </select>
-            </label>
-            <button type="submit">Save</button>
-          </form>
-
-          {!state.live && (
+        <h2>Terms and cancelling</h2>
+        <p>
+          Buyers see these words before they pay and must tick that they accept them. Changing the
+          words starts a new terms version. The words do not refund anything by themselves: refunds
+          follow the cancellation windows below.
+        </p>
+        <label>
+          Terms and refund conditions
+          <textarea value={form.terms_text} onChange={(e) => set('terms_text', e.target.value)} />
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={form.site_cancellation_enabled}
+            onChange={(e) => set('site_cancellation_enabled', e.target.checked)}
+          />
+          Let buyers cancel online
+        </label>
+        {form.site_cancellation_enabled && (
+          <fieldset>
+            <legend>Cancellation windows</legend>
+            <p>
+              Each window gives a refund percentage when a buyer cancels at least that many hours
+              before the start. After the last window, buyers cannot cancel online.
+            </p>
+            {form.site_cancellation_rules.map((w, index) => (
+              <div key={index}>
+                <label>
+                  Hours before the start
+                  <input
+                    type="number"
+                    min={1}
+                    value={w.hours_before}
+                    onChange={(e) => changeWindow(index, { hours_before: Number(e.target.value) })}
+                  />
+                </label>
+                <label>
+                  Refund percent
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={w.percent}
+                    onChange={(e) => changeWindow(index, { percent: Number(e.target.value) })}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    set(
+                      'site_cancellation_rules',
+                      form.site_cancellation_rules.filter((_, i) => i !== index),
+                    )
+                  }
+                >
+                  Remove window {index + 1}
+                </button>
+              </div>
+            ))}
             <button
               type="button"
               onClick={() =>
-                void send(() => api<SetupState>('POST', '/admin/setup/go-live'), 'You are live.')
+                set('site_cancellation_rules', [
+                  ...form.site_cancellation_rules,
+                  { hours_before: 24, percent: 100 },
+                ])
               }
             >
-              Go live
+              Add window
             </button>
-          )}
-        </>
+          </fieldset>
+        )}
+
+        <h2>Staff and entry</h2>
+        {numberField('staff_hold_minutes', 'Minutes staff can hold seats', 1)}
+        {numberField('staff_hold_max_seats', 'Most seats a staff hold can have', 1)}
+        {numberField('entry_opens_minutes', 'Minutes before the start that entry opens', 0)}
+        <label>
+          Printed ticket size
+          <select
+            value={form.ticket_paper_size}
+            onChange={(e) => set('ticket_paper_size', e.target.value)}
+          >
+            <option value="a4">A4</option>
+            <option value="a5">A5</option>
+            <option value="roll">Narrow roll</option>
+          </select>
+        </label>
+
+        <h2>Daily report email</h2>
+        <p>
+          Each day, after the hour below in your time zone, an email with the previous day’s sales,
+          refunds and how full the next showings are goes to the addresses you list.
+        </p>
+        <label>
+          <input
+            type="checkbox"
+            checked={form.daily_report_enabled}
+            onChange={(e) => set('daily_report_enabled', e.target.checked)}
+          />
+          Send the daily report
+        </label>
+        {numberField('daily_report_hour', 'Send after this hour (0 to 23)', 0, 23)}
+        <label>
+          Send the daily report to
+          <textarea
+            placeholder="one email address per line"
+            value={form.daily_report_recipients}
+            onChange={(e) => set('daily_report_recipients', e.target.value)}
+          />
+        </label>
+        <button type="submit">Save</button>
+      </form>
+
+      {!state.live && (
+        <button
+          type="button"
+          onClick={() =>
+            void send(() => api<SetupState>('POST', '/admin/setup/go-live'), 'You are live.')
+          }
+        >
+          Go live
+        </button>
       )}
     </section>
   )

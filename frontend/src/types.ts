@@ -73,10 +73,16 @@ export interface SetupItem {
   hint: string
 }
 
+export interface CancellationWindow {
+  hours_before: number
+  percent: number
+}
+
 export interface SetupState {
   live: boolean
   items: SetupItem[]
-  settings: Record<string, string | boolean>
+  settings: Record<string, string | boolean | number | CancellationWindow[]>
+  options?: { time_zones: string[]; currencies: { code: string; symbol: string }[] }
 }
 
 export interface LayoutSummary {
@@ -145,6 +151,10 @@ export interface EventInfo {
 export interface DisplaySettings {
   tenant_name: string
   time_zone: string
+  support_email?: string
+  terms_text?: string
+  site_cancellation_enabled?: boolean
+  site_cancellation_rules?: CancellationWindow[]
 }
 
 export interface LayoutSeat {

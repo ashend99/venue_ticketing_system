@@ -81,6 +81,11 @@ def test_display_settings_endpoint_is_public_and_returns_the_format() -> None:
         "thousands_separator",
         "decimal_separator",
         "time_zone",
+        "support_email",
+        "terms_text",
+        "terms_version",
+        "site_cancellation_enabled",
+        "site_cancellation_rules",
     }
 
 

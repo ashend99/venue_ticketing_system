@@ -1,5 +1,6 @@
 """Cancelling and postponing showings: batches, resuming, notices and the call list."""
 
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -366,9 +367,13 @@ def test_a_postponed_showing_can_be_postponed_again_and_every_plan_is_kept() -> 
     admin = make_user("owner")
     showings.announce_postponement(occurrence.pk, admin, Postponement.KEEP)
     start, end = later(60)
+    # The plans are listed newest first by creation time, and the Windows clock can tick too
+    # slowly to tell three quick plans apart, so each one waits for a new tick.
+    time.sleep(0.05)
     showings.announce_postponement(occurrence.pk, admin, Postponement.KEEP, start, end)
     assert Postponement.objects.filter(occurrence=occurrence).count() == 2
     again = later(90)
+    time.sleep(0.05)
     showings.announce_postponement(occurrence.pk, admin, Postponement.KEEP, *again)
     plans = list(occurrence.postponements.all())
     assert [p.new_starts_at for p in plans] == [again[0], start, None]

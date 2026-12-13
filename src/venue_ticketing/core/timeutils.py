@@ -5,7 +5,30 @@ Times are stored in UTC. The tenant's own time zone is used for display and for 
 """
 
 from datetime import UTC, date, datetime, time, timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+
+# The regions people pick a time zone from. Old aliases (US/Pacific, Etc/GMT+5) are left out.
+_ZONE_REGIONS = (
+    "Africa",
+    "America",
+    "Antarctica",
+    "Asia",
+    "Atlantic",
+    "Australia",
+    "Europe",
+    "Indian",
+    "Pacific",
+)
+
+
+def time_zone_options() -> list[str]:
+    """The time zones to offer in a drop-down, sorted, with UTC first.
+
+    Returns:
+        IANA zone names such as ``Asia/Colombo``.
+    """
+    names = sorted(z for z in available_timezones() if z.split("/")[0] in _ZONE_REGIONS)
+    return ["UTC", *names]
 
 
 def is_valid_time_zone(name: str) -> bool:

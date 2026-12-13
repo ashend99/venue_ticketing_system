@@ -136,3 +136,96 @@ def test_going_live_through_the_api() -> None:
     response = client.post(f"{SETUP}/go-live")
 
     assert response.status_code == 200 and response.json()["live"] is True
+
+
+# ---- how values are read, checked and reported ----------------------------------------------
+
+
+def test_on_and_off_can_be_sent_as_text_or_as_true_and_false() -> None:
+    owner = make_user("owner")
+    services.update_settings(
+        owner, {"daily_report_enabled": "true", "daily_report_recipients": "a@example.com"}
+    )
+    assert TenantSettings.load().daily_report_enabled is True
+    services.update_settings(owner, {"daily_report_enabled": "False"})
+    assert TenantSettings.load().daily_report_enabled is False
+    services.update_settings(owner, {"daily_report_enabled": True})
+    assert TenantSettings.load().daily_report_enabled is True
+    with pytest.raises(SetupError, match="Daily report email: choose on or off"):
+        services.update_settings(owner, {"daily_report_enabled": "maybe"})
+
+
+def test_whole_numbers_can_be_sent_as_text_and_a_bad_one_names_the_field() -> None:
+    owner = make_user("owner")
+    services.update_settings(owner, {"staff_hold_minutes": " 20 ", "entry_opens_minutes": 90})
+    stored = TenantSettings.load()
+    assert (stored.staff_hold_minutes, stored.entry_opens_minutes) == (20, 90)
+    with pytest.raises(SetupError, match="Minutes staff can hold seats: enter a whole number"):
+        services.update_settings(owner, {"staff_hold_minutes": "abc"})
+
+
+def test_saving_the_same_values_again_changes_nothing_and_writes_no_audit_entry() -> None:
+    owner = make_user("owner")
+    values = {"staff_hold_minutes": "20", "daily_report_enabled": "false", "time_zone": "UTC"}
+    services.update_settings(owner, values)
+    before = AuditEntry.objects.count()
+    services.update_settings(owner, values)
+    assert AuditEntry.objects.count() == before
+
+
+def test_a_refusal_names_the_field_the_person_sees() -> None:
+    owner = make_user("owner")
+    with pytest.raises(SetupError, match=r"Time zone: .*Mars/Base"):
+        services.update_settings(owner, {"time_zone": "Mars/Base"})
+    with pytest.raises(SetupError, match="Support email: Enter a valid email"):
+        services.update_settings(owner, {"support_email": "nope"})
+
+
+def test_report_addresses_are_checked_tidied_and_needed_before_turning_the_report_on() -> None:
+    owner = make_user("owner")
+    services.update_settings(
+        owner, {"daily_report_recipients": "A@Example.com, b@example.com  a@example.com"}
+    )
+    assert TenantSettings.load().daily_report_recipients == "a@example.com\nb@example.com"
+    with pytest.raises(SetupError, match="not-an-address is not a valid email address"):
+        services.update_settings(owner, {"daily_report_recipients": "a@example.com not-an-address"})
+    services.update_settings(owner, {"daily_report_recipients": ""})
+    with pytest.raises(SetupError, match="Add at least one address"):
+        services.update_settings(owner, {"daily_report_enabled": True})
+
+
+def test_changing_the_terms_moves_to_a_new_terms_version() -> None:
+    owner = make_user("owner")
+    assert TenantSettings.load().terms_version == "1"
+    services.update_settings(owner, {"terms_text": "First terms."})
+    assert TenantSettings.load().terms_version == "2"
+    services.update_settings(owner, {"terms_text": "First terms."})  # no change, no new version
+    assert TenantSettings.load().terms_version == "2"
+    TenantSettings.objects.update(terms_version="draft")
+    services.update_settings(owner, {"terms_text": "Second terms."})
+    assert TenantSettings.load().terms_version == "1"
+
+
+def test_the_setup_answer_carries_the_drop_down_choices() -> None:
+    options = _client().get(SETUP).json()["options"]
+    assert "Asia/Colombo" in options["time_zones"] and options["time_zones"][0] == "UTC"
+    assert not any(z.startswith(("Etc/", "US/")) for z in options["time_zones"])
+    assert {"code": "LKR", "symbol": "Rs."} in options["currencies"]
+    assert {"code": "KWD", "symbol": "KD"} in options["currencies"]
+
+
+def test_buyers_can_read_the_terms_and_the_cancelling_rules_before_paying() -> None:
+    services.update_settings(
+        make_user("owner"),
+        {
+            "terms_text": "No refunds after entry.",
+            "site_cancellation_enabled": True,
+            "site_cancellation_rules": [{"hours_before": 48, "percent": 100}],
+        },
+    )
+    public = APIClient().get("/api/v1/display-settings").json()
+    assert public["terms_text"] == "No refunds after entry."
+    assert public["site_cancellation_enabled"] is True
+    assert public["site_cancellation_rules"] == [{"hours_before": 48, "percent": 100}]
+    with pytest.raises(SetupError, match="Cancellation windows"):
+        services.update_settings(make_user("owner"), {"site_cancellation_rules": [{"x": 1}]})

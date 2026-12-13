@@ -56,6 +56,10 @@ MIDDLEWARE = [
 
 AUTH_USER_MODEL = "accounts.User"
 
+# Origins allowed to send cookie-authenticated writes. Deployments serve the site and the API on
+# one domain and need none; local development adds the frontend's address in dev.py.
+CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
+
 # The second sign-in step (authenticator code). Only local development turns this off.
 SECOND_STEP_ENABLED = True
 

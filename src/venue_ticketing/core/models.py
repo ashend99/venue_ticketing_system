@@ -178,6 +178,10 @@ class TenantSettings(BaseModel):
             clean_cancellation_rules(self.site_cancellation_rules)
         except ValueError as error:
             raise ValidationError({"site_cancellation_rules": str(error)}) from error
+        if self.daily_report_enabled and not self.daily_report_recipients.strip():
+            raise ValidationError(
+                {"daily_report_recipients": "Add at least one address before turning it on."}
+            )
         if self.site_cancellation_enabled and not self.site_cancellation_rules:
             raise ValidationError(
                 {"site_cancellation_rules": "Add at least one window before turning this on."}

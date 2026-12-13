@@ -23,6 +23,34 @@ CURRENCY_EXPONENTS: dict[str, int] = {
 }
 
 
+# The usual symbol for each supported currency, offered when a tenant picks the currency.
+CURRENCY_SYMBOLS: dict[str, str] = {
+    "LKR": "Rs.",
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+    "INR": "₹",
+    "AUD": "A$",
+    "CAD": "C$",
+    "SGD": "S$",
+    "AED": "AED",
+    "MYR": "RM",
+    "JPY": "¥",
+    "KRW": "₩",
+    "KWD": "KD",
+    "BHD": "BD",
+}
+
+
+def currency_options() -> list[dict[str, str]]:
+    """The supported currencies, for a drop-down: code and the usual symbol.
+
+    Returns:
+        One entry per currency, sorted by code.
+    """
+    return [{"code": c, "symbol": CURRENCY_SYMBOLS.get(c, c)} for c in sorted(CURRENCY_EXPONENTS)]
+
+
 class UnknownCurrencyError(ValueError):
     """Raised when a currency code is not in the supported table."""
 
