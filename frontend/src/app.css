@@ -1,67 +1,437 @@
-body {
-  font-family: system-ui, sans-serif;
-  margin: 0;
-  color: #1d2433;
+/* Design tokens. Change these to restyle the whole app. */
+:root {
+  --brand: #4f46e5;
+  --brand-dark: #4338ca;
+  --brand-soft: #eef2ff;
+  --ink: #111827;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --surface: #ffffff;
+  --page: #f3f4f8;
+  --side: #111827;
+  --side-text: #c7cbd6;
+  --good: #15803d;
+  --good-soft: #dcfce7;
+  --bad: #b91c1c;
+  --bad-soft: #fee2e2;
+  --info-soft: #e0e7ff;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 4px 16px rgb(16 24 40 / 6%);
 }
-.card {
-  max-width: 380px;
-  margin: 10vh auto;
-  padding: 24px;
-  border: 1px solid #d5d9e2;
-  border-radius: 8px;
-}
-.card label,
-form label {
-  display: block;
-  margin: 12px 0;
-}
-.card input,
-form input,
-form select {
-  display: block;
-  width: 100%;
-  padding: 8px;
+
+* {
   box-sizing: border-box;
 }
+
+body {
+  font-family:
+    Inter,
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  margin: 0;
+  color: var(--ink);
+  background: var(--page);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1 {
+  font-size: 1.6rem;
+  line-height: 1.2;
+  margin: 0 0 20px;
+  letter-spacing: -0.01em;
+}
+h2 {
+  font-size: 1.1rem;
+  margin: 28px 0 12px;
+}
+p {
+  margin: 0 0 12px;
+}
+small {
+  color: var(--muted);
+}
+code {
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 0.9em;
+  word-break: break-all;
+}
+a {
+  color: var(--brand);
+}
+
+/* Forms ------------------------------------------------------------------------------------ */
+label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 14px 14px 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #374151;
+  vertical-align: top;
+}
+label:has(> input[type='checkbox']),
+label:has(> input[type='radio']) {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--ink);
+}
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  padding: 9px 11px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  min-width: 160px;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  min-width: 0;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--brand);
+}
+textarea {
+  min-width: 280px;
+  min-height: 80px;
+}
+input:focus,
+select:focus,
+textarea:focus,
+button:focus-visible {
+  outline: 3px solid rgb(79 70 229 / 25%);
+  outline-offset: 0;
+  border-color: var(--brand);
+}
+input:disabled,
+select:disabled {
+  background: #f3f4f6;
+  color: var(--muted);
+}
+
+button {
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: var(--brand);
+  border: 1px solid var(--brand);
+  border-radius: 8px;
+  padding: 9px 16px;
+  cursor: pointer;
+  margin: 0 8px 8px 0;
+  transition:
+    background 0.12s,
+    box-shadow 0.12s;
+}
+button:hover:not(:disabled) {
+  background: var(--brand-dark);
+}
+button:disabled {
+  background: #e5e7eb;
+  border-color: #e5e7eb;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+td button,
+li button {
+  padding: 5px 11px;
+  font-size: 0.85rem;
+  background: var(--surface);
+  color: var(--brand-dark);
+  border-color: #c7d2fe;
+}
+td button:hover:not(:disabled),
+li button:hover:not(:disabled) {
+  background: var(--brand-soft);
+}
+
+/* Messages --------------------------------------------------------------------------------- */
+[role='alert'],
+[role='status'] {
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin: 0 0 16px;
+  font-weight: 500;
+}
+[role='alert'] {
+  color: var(--bad);
+  background: var(--bad-soft);
+  border: 1px solid #fecaca;
+}
+[role='status'] {
+  color: #3730a3;
+  background: var(--info-soft);
+  border: 1px solid #c7d2fe;
+}
+
+/* Cards, forms and tables ------------------------------------------------------------------ */
+.content form,
+.content article,
+.content fieldset {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 18px 20px;
+  margin: 0 0 18px;
+}
+.content form h2,
+.content article h2 {
+  margin-top: 0;
+}
+.content ul {
+  padding-left: 20px;
+}
+.content li {
+  margin: 4px 0;
+}
+
+table {
+  width: 100%;
+  background: var(--surface);
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  margin: 8px 0 20px;
+  font-size: 0.92rem;
+}
+th,
+td {
+  padding: 10px 14px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+thead th {
+  background: #f9fafb;
+  color: var(--muted);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+tbody tr:last-child td,
+tbody tr:last-child th {
+  border-bottom: none;
+}
+tbody tr:hover td {
+  background: #fafafe;
+}
+tbody th {
+  background: #f9fafb;
+}
+
+/* Sign-in and buyer pages ------------------------------------------------------------------ */
+.card {
+  max-width: 420px;
+  margin: 8vh auto;
+  padding: 32px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 10px 40px rgb(16 24 40 / 10%);
+}
+.card form label,
+.card > label {
+  display: flex;
+}
+.card form label:not(:has(> input[type='checkbox'])) input,
+.card form label select,
+.card > label input,
+.card > label select {
+  width: 100%;
+}
+.card button {
+  margin-top: 6px;
+}
+.card h1 {
+  font-size: 1.5rem;
+}
+.buyer {
+  max-width: 900px;
+  margin: 4vh auto;
+}
+.buyer img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+  margin-bottom: 14px;
+}
+.buyer select {
+  min-width: 260px;
+}
+.buyer section {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 8px;
+}
+
+/* Seat picker ------------------------------------------------------------------------------ */
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin: 0 0 14px;
+  padding: 12px 16px 6px;
+}
+legend {
+  font-weight: 700;
+  padding: 0 8px;
+}
+fieldset button {
+  min-width: 46px;
+  margin: 0 6px 6px 0;
+  padding: 7px 8px;
+  font-size: 0.8rem;
+  color: var(--ink);
+  background: #f0fdf4;
+  border: 1px solid #86efac;
+}
+fieldset button:hover:not(:disabled) {
+  background: #dcfce7;
+}
+fieldset button[aria-pressed='true'] {
+  color: #fff;
+  background: var(--brand);
+  border-color: var(--brand);
+}
+fieldset button:disabled {
+  color: #9ca3af;
+  background: repeating-linear-gradient(135deg, #f3f4f6, #f3f4f6 4px, #e5e7eb 4px, #e5e7eb 8px);
+  border-color: #e5e7eb;
+}
+
+/* The signed-in frame ---------------------------------------------------------------------- */
 .shell {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 264px 1fr;
   min-height: 100vh;
 }
 .shell nav {
-  padding: 16px;
-  background: #f3f5f9;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 14px;
+  background: var(--side);
+  color: var(--side-text);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 8px 22px;
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+.brand::before {
+  content: '';
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #818cf8, #4f46e5);
 }
 .shell nav ul {
   list-style: none;
   padding: 0;
+  margin: 0 0 16px;
+  flex: 1;
+}
+.shell nav li {
+  margin: 0;
 }
 .shell nav button {
+  display: block;
   width: 100%;
   text-align: left;
-  padding: 8px;
   margin: 2px 0;
+  padding: 9px 12px;
+  font-weight: 500;
+  color: var(--side-text);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+}
+.shell nav button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 8%);
+  color: #fff;
 }
 .shell nav button[aria-current='page'] {
-  font-weight: 700;
+  background: var(--brand);
+  color: #fff;
+}
+.who {
+  margin: 0 8px 10px;
+  padding-top: 14px;
+  border-top: 1px solid rgb(255 255 255 / 12%);
+  color: #fff;
+  font-size: 0.9rem;
+  word-break: break-all;
+}
+.who small {
+  display: block;
+  color: var(--side-text);
+}
+.shell nav > button:last-child {
+  border: 1px solid rgb(255 255 255 / 18%);
+  text-align: center;
 }
 .content {
-  padding: 24px;
+  padding: 32px 36px;
   overflow-x: auto;
+  max-width: 1280px;
+  width: 100%;
 }
-table {
-  border-collapse: collapse;
+
+/* Phone scanner ---------------------------------------------------------------------------- */
+.scanner {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 16px;
 }
-th,
-td {
-  border: 1px solid #d5d9e2;
-  padding: 6px 10px;
-  text-align: left;
+.scanner video {
+  width: 100%;
+  background: #000;
+  min-height: 200px;
+  border-radius: var(--radius);
 }
-[role='alert'] {
-  color: #a4262c;
+.scan-ok,
+.scan-no {
+  padding: 20px;
+  margin-top: 14px;
+  color: #fff;
+  border-radius: var(--radius);
+  font-size: 1.1rem;
 }
+.scan-ok {
+  background: var(--good);
+}
+.scan-no {
+  background: var(--bad);
+}
+
+/* Printed tickets -------------------------------------------------------------------------- */
 .printed-ticket {
+  background: #fff;
   border: 1px solid #333;
   padding: 12px;
   margin: 8px 0;
@@ -76,10 +446,52 @@ td {
   border: none;
   border-bottom: 1px dashed #333;
 }
+
+/* Small screens ---------------------------------------------------------------------------- */
+@media (max-width: 860px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+  .shell nav {
+    position: static;
+    height: auto;
+    padding: 12px;
+  }
+  .shell nav ul {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    flex: none;
+  }
+  .shell nav li button {
+    white-space: nowrap;
+  }
+  .content {
+    padding: 20px 16px;
+  }
+  .card {
+    margin: 4vh 12px;
+    padding: 22px;
+  }
+  input,
+  select,
+  textarea {
+    min-width: 0;
+    width: 100%;
+  }
+  label {
+    display: flex;
+    margin-right: 0;
+  }
+}
+
 @media print {
   .no-print,
   .shell nav {
     display: none;
+  }
+  body {
+    background: #fff;
   }
   .content {
     padding: 0;
@@ -88,26 +500,60 @@ td {
     border: 1px solid #000;
   }
 }
-.scanner {
-  max-width: 480px;
-  margin: 0 auto;
-  padding: 12px;
+
+/* Figures as tiles */
+.content .stats {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin: 0 0 20px;
 }
-.scanner video {
+.content .stats li {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 14px 16px;
+  margin: 0;
+  font-weight: 600;
+}
+
+/* Forms lay their fields out in a tidy grid; headings, messages and buttons take a full row. */
+.content form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 2px 18px;
+  align-items: start;
+}
+.content form > h2,
+.content form > p,
+.content form > [role],
+.content form > fieldset,
+.content form > ul,
+.content form > table {
+  grid-column: 1 / -1;
+}
+.content form > button {
+  justify-self: start;
+}
+.content form label {
+  display: flex;
+  margin-right: 0;
+}
+.content form label input:not([type='checkbox'], [type='radio']),
+.content form label select,
+.content form label textarea {
   width: 100%;
-  background: #000;
-  min-height: 160px;
+  min-width: 0;
 }
-.scan-ok,
-.scan-no {
-  padding: 16px;
-  margin-top: 12px;
-  color: #fff;
-  border-radius: 6px;
-}
-.scan-ok {
-  background: #1b7f3b;
-}
-.scan-no {
-  background: #a4262c;
+
+.scanner {
+  margin: 5vh auto;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 10px 40px rgb(16 24 40 / 10%);
 }

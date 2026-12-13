@@ -96,9 +96,7 @@ export default function Shell() {
   return (
     <div className="shell">
       <nav aria-label="Main menu">
-        <p>
-          {user?.name || user?.email} <small>({user?.role.name})</small>
-        </p>
+        <div className="brand">Ticketing</div>
         <ul>
           {visible.map((item) => (
             <li key={item.key}>
@@ -112,6 +110,9 @@ export default function Shell() {
             </li>
           ))}
         </ul>
+        <p className="who">
+          {user?.name || user?.email} <small>({user?.role.name})</small>
+        </p>
         <button type="button" onClick={() => void signOut()}>
           Sign out
         </button>

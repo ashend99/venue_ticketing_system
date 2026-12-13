@@ -18,7 +18,7 @@ export default function FakePayPage({ sessionId }: { sessionId: string }) {
   }
 
   return (
-    <main className="card">
+    <main className="card buyer">
       <h1>Test payment</h1>
       <p>This page stands in for the payment provider while developing.</p>
       <button onClick={() => send('pay')}>Pay</button>{' '}

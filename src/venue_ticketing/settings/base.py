@@ -56,6 +56,9 @@ MIDDLEWARE = [
 
 AUTH_USER_MODEL = "accounts.User"
 
+# The second sign-in step (authenticator code). Only local development turns this off.
+SECOND_STEP_ENABLED = True
+
 # Sign-in protection: too many wrong passwords lock the account for a while.
 AUTH_MAX_FAILED_ATTEMPTS = 5
 AUTH_LOCKOUT_MINUTES = 15

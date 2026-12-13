@@ -24,7 +24,7 @@ export default function OverviewScreen() {
     <section>
       <h1>Overview</h1>
       <h2>Today, {data.day}</h2>
-      <ul>
+      <ul className="stats">
         <li>Tickets sold: {today.tickets_sold}</li>
         <li>Tickets cancelled: {today.tickets_cancelled}</li>
         {today.income_display !== undefined && (

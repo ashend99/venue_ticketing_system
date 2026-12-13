@@ -25,7 +25,7 @@ export default function BuyerEventPage({ eventId }: { eventId: string }) {
 
   if (error)
     return (
-      <main className="card">
+      <main className="card buyer">
         <p role="alert">{error}</p>
       </main>
     )
@@ -36,7 +36,7 @@ export default function BuyerEventPage({ eventId }: { eventId: string }) {
   const chosen = dates.length === 1 ? dates[0] : dates.find((d) => d.id === pick)
 
   return (
-    <main className="card">
+    <main className="card buyer">
       {tenant && (
         <p>
           <small>{tenant}</small>

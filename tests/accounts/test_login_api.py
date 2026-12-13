@@ -119,3 +119,14 @@ def test_session_cookie_is_not_readable_by_scripts() -> None:
     response = _login(APIClient(), user.email)
     assert response.cookies["sessionid"]["httponly"]
     assert User.objects.count() == 1
+
+
+def test_the_second_step_can_be_switched_off_for_local_development(settings: Any) -> None:
+    settings.SECOND_STEP_ENABLED = False
+    user = make_user("manager")
+    client = APIClient()
+
+    response = _login(client, user.email)
+
+    assert response.json()["status"] == "ok"
+    assert client.get("/api/v1/auth/me").status_code == 200

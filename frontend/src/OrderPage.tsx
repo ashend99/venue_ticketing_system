@@ -59,14 +59,14 @@ export default function OrderPage({ orderId, token }: { orderId: string; token: 
 
   if (error)
     return (
-      <main className="card">
+      <main className="card buyer">
         <p role="alert">{error}</p>
       </main>
     )
   if (!order) return <p>Loading…</p>
 
   return (
-    <main className="card">
+    <main className="card buyer">
       <h1>{order.occurrence.event}</h1>
       <p>
         {formatDateTime(order.occurrence.starts_at, zone)} · {order.occurrence.room},{' '}

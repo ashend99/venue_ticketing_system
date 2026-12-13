@@ -26,7 +26,7 @@ export default function MyTicketsPage({ token }: { token: string }) {
 
   if (orders)
     return (
-      <main className="card">
+      <main className="card buyer">
         <h1>Your tickets</h1>
         <ul>
           {orders.map((order) => (
@@ -41,7 +41,7 @@ export default function MyTicketsPage({ token }: { token: string }) {
     )
 
   return (
-    <main className="card">
+    <main className="card buyer">
       <h1>Find my tickets</h1>
       {sent ? (
         <p role="status">

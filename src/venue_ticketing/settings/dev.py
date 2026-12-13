@@ -12,3 +12,10 @@ os.environ.setdefault("TOTP_ENCRYPTION_KEY", "ZGV2LW9ubHktdG90cC1rZXktZG8tbm90LX
 from .base import *  # noqa: F403
 
 DEBUG = True
+# Local development signs in with the password alone. Never set this in production.
+SECOND_STEP_ENABLED = False
+
+# Local runs need no Redis: the cache lives in memory and background tasks run inline, so emails
+# and exports happen during the request. Scheduled jobs (hold expiry, summaries) do not run.
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+CELERY_TASK_ALWAYS_EAGER = True
