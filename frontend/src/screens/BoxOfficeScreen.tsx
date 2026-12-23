@@ -4,6 +4,7 @@ import { api, ApiError } from '../api'
 import { approvalFor } from '../approvals'
 import { useAuth } from '../AuthContext'
 import { formatDateTime, SALE_STATUS_LABEL } from '../format'
+import { TicketTypes, tiersToSend, usePriceOptions } from '../TicketTypes'
 import type { BoxShowing, HoldInfo, PublicLayout, SaleResult, StaffSeats } from '../types'
 import { useDisplaySettings } from '../useDisplaySettings'
 import { PrintView } from './PrintedTicketsScreen'
@@ -27,6 +28,8 @@ export default function BoxOfficeScreen() {
   const [layout, setLayout] = useState<PublicLayout | null>(null)
   const [availability, setAvailability] = useState('')
   const [chosen, setChosen] = useState<string[]>([])
+  const options = usePriceOptions(showingId)
+  const [picked, setPicked] = useState<Record<string, string>>({})
   const [range, setRange] = useState({ first: '', last: '' })
   const [hold, setHold] = useState<HoldInfo | null>(null)
   const [method, setMethod] = useState<Method>('cash')
@@ -129,7 +132,11 @@ export default function BoxOfficeScreen() {
     setError('')
     try {
       setHold(
-        await api<HoldInfo>('POST', '/admin/holds', { occurrence: showingId, seat_keys: chosen }),
+        await api<HoldInfo>('POST', '/admin/holds', {
+          occurrence: showingId,
+          seat_keys: chosen,
+          tiers: tiersToSend(chosen, layout?.seats ?? [], options, picked),
+        }),
       )
     } catch (caught) {
       setError(describe(caught))
@@ -362,6 +369,15 @@ export default function BoxOfficeScreen() {
               </fieldset>
             ))}
             <p>Chosen: {chosen.join(', ') || 'none'}</p>
+            {layout && (
+              <TicketTypes
+                chosen={chosen}
+                seats={layout.seats}
+                options={options}
+                picked={picked}
+                onPick={(seatKey, tierId) => setPicked({ ...picked, [seatKey]: tierId })}
+              />
+            )}
             <button type="button" onClick={holdSeats} disabled={busy || chosen.length === 0}>
               Hold these seats
             </button>

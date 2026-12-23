@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { Notices } from '../ui'
 import { api, ApiError } from '../api'
 import { approvalFor } from '../approvals'
 import { useAuth } from '../AuthContext'
@@ -311,7 +312,7 @@ export default function ShowingActions({
           )}
         </div>
       )}
-      {message && <p role="status">{message}</p>}
+      <Notices message={message} />
     </div>
   )
 }

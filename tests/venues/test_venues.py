@@ -217,3 +217,60 @@ def test_levels_with_one_choice_are_hidden() -> None:
 
     Location.objects.create(name="Annex")
     assert services.levels_to_show()["show_locations"] is True
+
+
+def test_a_layout_starts_with_every_seat_of_the_rooms_model() -> None:
+    room = make_room()
+    room.room_model = services.register_model("Auditorium", "auditorium")
+    room.save()
+    layout = services.create_layout(room, " Full house ")
+    assert layout.name == "Full house"
+    assert layout.seats.count() == 150
+    assert [s.name for s in layout.sections.all()] == ["Front", "Back"]
+    first = layout.seats.get(seat_key="A1")
+    assert None not in (first.x, first.y, first.z)
+    # A second layout in the same room is independent of the first.
+    other = services.create_layout(room, "Half")
+    services.set_unused_seats(other, ["A1"])
+    assert other.seats.get(seat_key="A1").excluded
+    assert not layout.seats.get(seat_key="A1").excluded
+
+
+def test_left_out_seats_are_replaced_copied_and_block_accepting_an_empty_layout() -> None:
+    layout = make_layout(accept=False)
+    services.set_unused_seats(layout, ["A1", "A2"])
+    services.set_unused_seats(layout, ["B1"])
+    assert list(layout.seats.filter(excluded=True).values_list("seat_key", flat=True)) == ["B1"]
+    assert services.copy_layout(layout).seats.get(seat_key="B1").excluded
+    with pytest.raises(VenueError, match="not in this layout"):
+        services.set_unused_seats(layout, ["Z9"])
+    services.set_unused_seats(layout, ["A1", "A2", "A3", "B1", "B2", "B3"])
+    with pytest.raises(VenueError, match="needs seats"):
+        services.accept_layout(layout)
+
+
+def test_a_layout_that_dates_use_is_copied_before_seats_are_left_out() -> None:
+    layout = make_layout()
+    catalog.publish_occurrence(make_occurrence(make_event(layout)), now=NOW)
+    assert services.set_unused_seats(layout, []).pk == layout.pk
+    changed = services.set_unused_seats(layout, ["A1"])
+    assert changed.pk != layout.pk
+    assert not layout.seats.get(seat_key="A1").excluded
+
+
+def test_left_out_seats_are_not_sold() -> None:
+    layout = make_layout()
+    services.set_unused_seats(layout, ["A1"])
+    occurrence = make_occurrence(make_event(layout))
+    catalog.publish_occurrence(occurrence, now=NOW)
+    assert occurrence.seats.count() == 5
+    assert len(catalog.availability_string(occurrence)) == 5
+
+
+def test_seat_positions_are_saved() -> None:
+    layout = Layout.objects.create(room=make_room(), name="Hall")
+    data = seat_list()
+    data["seats"][0].update({"x": -1.5, "y": 0.6, "z": 2.0})
+    services.apply_seat_list(layout, data)
+    first = layout.seats.get(seat_key="A1")
+    assert (first.x, first.y, first.z) == (-1.5, 0.6, 2.0)

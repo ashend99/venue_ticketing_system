@@ -82,6 +82,22 @@ def occurrence_data(occurrence: Occurrence, staff: bool = False) -> dict[str, An
     return data
 
 
+def _section_prices(event: Event) -> dict[str, list[str]]:
+    """The price options of each section, as ``layout:section key`` to a list of price IDs.
+
+    Args:
+        event: The event concerned.
+
+    Returns:
+        For each section the IDs of the prices it offers, default first.
+    """
+    result: dict[str, list[str]] = {}
+    for st in event.section_tiers.select_related("section"):
+        key = f"{st.section.layout_id}:{st.section.key}"
+        result.setdefault(key, []).append(str(st.tier_id))
+    return result
+
+
 def event_data(event: Event, staff: bool = False) -> dict[str, Any]:
     """An event with its tiers and dates. Buyers only see published dates.
 
@@ -109,10 +125,7 @@ def event_data(event: Event, staff: bool = False) -> dict[str, Any]:
         "schedule_mode": event.schedule_mode,
         "default_layout_id": str(event.default_layout_id) if event.default_layout_id else None,
         "tiers": [_tier(t, settings) for t in event.tiers.all()],
-        "section_prices": {
-            f"{st.section.layout_id}:{st.section.key}": str(st.tier_id)
-            for st in event.section_tiers.select_related("section")
-        },
+        "section_prices": _section_prices(event),
         "occurrences": [occurrence_data(o, staff) for o in occurrences],
     }
 
@@ -270,6 +283,25 @@ class EventDetailView(APIView):
         result, error = guarded(change, (CatalogError,))
         return error or Response(event_data(cast(Event, result), True))
 
+    @extend_schema(responses={204: None})
+    def delete(self, request: Request, event_id: str) -> Response:
+        """Delete the event when none of its dates was ever published.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            An empty 204 response, or 400 saying why it cannot be deleted.
+        """
+        event = Event.objects.filter(pk=event_id).first()
+        if event is None:
+            return not_found()
+        _, error = guarded(
+            lambda: services.delete_event(event, cast(User, request.user)), (CatalogError,)
+        )
+        return error or Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class TierInput(serializers.Serializer[Any]):
     """A price tier."""
@@ -340,6 +372,25 @@ class TierDetailView(APIView):
         )
         return error or Response(_tier(cast(PriceTier, result), TenantSettings.load()))
 
+    @extend_schema(responses={204: None})
+    def delete(self, request: Request, tier_id: str) -> Response:
+        """Delete a template or an unused event price.
+
+        Args:
+            request: The incoming DRF request.
+            tier_id: Primary key of the price tier, taken from the URL.
+
+        Returns:
+            204, or 400 with the reason when the price is in use.
+        """
+        tier = PriceTier.objects.filter(pk=tier_id).first()
+        if tier is None:
+            return not_found()
+        _, error = guarded(
+            lambda: services.delete_tier(cast(User, request.user), tier), (CatalogError,)
+        )
+        return error or Response(status=204)
+
 
 class PriceTemplateView(APIView):
     """The tiers that new events start from."""
@@ -387,7 +438,10 @@ class SectionPriceInput(serializers.Serializer[Any]):
     """Which tier each section of a layout uses."""
 
     layout = serializers.PrimaryKeyRelatedField(queryset=Layout.objects.all())
-    assignments = serializers.DictField(child=serializers.UUIDField())
+    # Section key to the IDs of the prices it offers; the first is the default.
+    assignments = serializers.DictField(
+        child=serializers.ListField(child=serializers.UUIDField(), min_length=1)
+    )
 
 
 class SectionPriceView(APIView):
@@ -413,7 +467,10 @@ class SectionPriceView(APIView):
         data.is_valid(raise_exception=True)
         tiers = {str(t.pk): t for t in event.tiers.all()}
         unknown = [
-            v for v in map(str, data.validated_data["assignments"].values()) if v not in tiers
+            str(v)
+            for ids in data.validated_data["assignments"].values()
+            for v in ids
+            if str(v) not in tiers
         ]
         if unknown:
             return Response(
@@ -424,7 +481,10 @@ class SectionPriceView(APIView):
                 cast(User, request.user),
                 event,
                 data.validated_data["layout"],
-                {k: tiers[str(v)] for k, v in data.validated_data["assignments"].items()},
+                {
+                    key: [tiers[str(v)] for v in ids]
+                    for key, ids in data.validated_data["assignments"].items()
+                },
             ),
             (CatalogError,),
         )
@@ -516,6 +576,29 @@ class BulkScheduleView(APIView):
             (CatalogError,),
         )
         return error or Response({"created": len(cast(list[Occurrence], made))}, status=201)
+
+
+class PublishAllView(APIView):
+    """Publish every draft date of an event."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    def post(self, request: Request, event_id: str) -> Response:
+        """Publish each draft; the answer counts the successes and names the failures.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            The number published and a map of failure messages by date ID.
+        """
+        event = Event.objects.filter(pk=event_id).first()
+        if event is None:
+            return not_found()
+        drafts = event.occurrences.filter(status=Occurrence.DRAFT).values_list("pk", flat=True)
+        return Response(services.publish_many(drafts, cast(User, request.user)))
 
 
 class OccurrenceChangeInput(serializers.Serializer[Any]):

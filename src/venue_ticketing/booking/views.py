@@ -27,6 +27,7 @@ from venue_ticketing.catalog.services import (
     availability_string,
     availability_tag,
     db_now,
+    price_options,
     sale_status,
 )
 from venue_ticketing.core.models import TenantSettings
@@ -126,6 +127,8 @@ class QuoteInput(serializers.Serializer[Any]):
     """Seat keys to price."""
 
     seat_keys = serializers.ListField(child=serializers.CharField(max_length=64), max_length=50)
+    # Optional: the price option picked for each seat, by seat key. Others use the default.
+    tiers = serializers.DictField(child=serializers.UUIDField(), required=False)
 
 
 class QuoteView(Public):
@@ -147,7 +150,11 @@ class QuoteView(Public):
         """
         data = QuoteInput(data=request.data)
         data.is_valid(raise_exception=True)
-        quote = services.quote(_occurrence(occurrence_id), data.validated_data["seat_keys"])
+        quote = services.quote(
+            _occurrence(occurrence_id),
+            data.validated_data["seat_keys"],
+            data.validated_data.get("tiers"),
+        )
         tenant = TenantSettings.load()
         return Response(
             {
@@ -157,6 +164,43 @@ class QuoteView(Public):
                 ],
                 "total_minor": quote.total_minor,
                 "total_display": tenant.format_amount(quote.total_minor),
+            }
+        )
+
+
+class PricesView(Public):
+    """The price options each section offers for one date."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "browse"
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def get(self, request: Request, occurrence_id: UUID) -> Response:
+        """List the options by section key, default first.
+
+        Args:
+            request: The incoming DRF request.
+            occurrence_id: Primary key of the showing (occurrence), taken from the URL.
+
+        Returns:
+            A map of section key to its price options.
+        """
+        occurrence = _occurrence(occurrence_id)
+        tenant = TenantSettings.load()
+        keys = {s.pk: s.key for s in occurrence.layout.sections.all()}
+        return Response(
+            {
+                keys[section_id]: [
+                    {
+                        "tier_id": str(o["tier_id"]),
+                        "name": o["name"],
+                        "price_minor": o["price_minor"],
+                        "price_display": tenant.format_amount(o["price_minor"]),
+                    }
+                    for o in options
+                ]
+                for section_id, options in price_options(occurrence).items()
+                if section_id in keys
             }
         )
 
@@ -210,7 +254,7 @@ def hold_data(hold: Hold) -> dict[str, Any]:
     """
     tenant = TenantSettings.load()
     now = db_now()
-    items = list(hold.items.all())
+    items = list(hold.items.select_related("tier", "occurrence_seat__tier"))
     return {
         "id": str(hold.pk),
         "occurrence_id": str(hold.occurrence_id),
@@ -220,6 +264,7 @@ def hold_data(hold: Hold) -> dict[str, Any]:
         "items": [
             {
                 "seat_key": i.seat_key,
+                "tier": (i.tier or i.occurrence_seat.tier).name,
                 "price_minor": i.price_minor,
                 "price_display": tenant.format_amount(i.price_minor),
             }
@@ -235,6 +280,8 @@ class HoldInput(serializers.Serializer[Any]):
 
     occurrence = serializers.UUIDField()
     seat_keys = serializers.ListField(child=serializers.CharField(max_length=64), max_length=50)
+    # Optional: the price option picked for each seat, by seat key. Others use the default.
+    tiers = serializers.DictField(child=serializers.UUIDField(), required=False)
 
 
 class HoldCreateView(Public):
@@ -265,7 +312,10 @@ class HoldCreateView(Public):
             """
             try:
                 hold = services.create_hold(
-                    guest_id, data.validated_data["occurrence"], data.validated_data["seat_keys"]
+                    guest_id,
+                    data.validated_data["occurrence"],
+                    data.validated_data["seat_keys"],
+                    tiers=data.validated_data.get("tiers"),
                 )
             except BookingError as error:
                 return Response(
@@ -469,7 +519,7 @@ def _return_url(order: Order, token: str) -> str:
     Returns:
         The order page URL the payment provider sends the buyer back to.
     """
-    return f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}?token={token}"
+    return f"{settings.PUBLIC_BASE_URL}/site/orders/{order.pk}?token={token}"
 
 
 def _checkout(order: Order, token: str) -> dict[str, Any]:
@@ -667,37 +717,48 @@ class EmailLinkInput(serializers.Serializer[Any]):
 
 
 class MyTicketsEmailLinkView(Public):
-    """Email a one-time link to the list of orders. The reply is always the same."""
+    """Email a one-time link to the list of orders, and say whether the email was found."""
 
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "email_link"
 
     @extend_schema(request=EmailLinkInput, responses=OpenApiTypes.OBJECT)
     def post(self, request: Request) -> Response:
-        """Send the link if there are orders; never say whether there were.
+        """Send the link if there are orders, and say what happened.
+
+        The answer tells the buyer whether the email has tickets, so they are not left waiting
+        for an email that will never come. The limits per email and per address still apply.
 
         Args:
             request: The incoming DRF request.
 
         Returns:
-            A response that is always the same, whether or not orders exist.
+            ``status`` is ``sent``, ``not_found``, ``too_many`` or ``disabled``, with a message.
         """
         data = EmailLinkInput(data=request.data)
         data.is_valid(raise_exception=True)
         tenant = TenantSettings.load()
         address = data.validated_data["email"].strip().lower()
-        reply = Response({"status": "ok"})
         if not tenant.find_my_tickets_enabled:
-            return reply
+            return Response(
+                {"status": "disabled", "detail": "Finding tickets by email is switched off."}
+            )
         # A limit per email address, on top of the limit per IP address.
         counter = f"mytickets:{address}"
         count = cache.get(counter, 0)
         if count >= 3:
-            return reply
+            return Response(
+                {
+                    "status": "too_many",
+                    "detail": "Too many requests for this email. Please try again in an hour.",
+                }
+            )
         cache.set(counter, count + 1, 3600)
         contact = Contact.objects.filter(email=address).first()
         if contact is None or not contact.orders.filter(status=Order.PAID).exists():
-            return reply
+            return Response(
+                {"status": "not_found", "detail": f"We could not find any tickets for {address}."}
+            )
         token = secrets.token_urlsafe(32)
         TicketListLink.objects.create(
             contact=contact,
@@ -707,13 +768,18 @@ class MyTicketsEmailLinkView(Public):
         send_mail(
             subject=f"Your tickets from {tenant.tenant_name}",
             message=(
-                f"Open your tickets: {settings.PUBLIC_BASE_URL}/my-tickets?token={token}\n\n"
+                f"Open your tickets: {settings.PUBLIC_BASE_URL}/site/my-tickets?token={token}\n\n"
                 f"The link works once and expires in {settings.TICKET_LIST_LINK_MINUTES} minutes."
             ),
             from_email=settings.DEFAULT_FROM_EMAIL,
             recipient_list=[address],
         )
-        return reply
+        return Response(
+            {
+                "status": "sent",
+                "detail": f"We found {address} and sent a link to your tickets. It works once.",
+            }
+        )
 
 
 class MyTicketsView(Public):

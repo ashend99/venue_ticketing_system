@@ -203,6 +203,8 @@ class StaffHoldInput(serializers.Serializer[Any]):
 
     occurrence = serializers.UUIDField()
     seat_keys = serializers.ListField(child=serializers.CharField(max_length=64))
+    # Optional: the price option picked for each seat, by seat key.
+    tiers = serializers.DictField(child=serializers.UUIDField(), required=False)
 
 
 class StaffHoldView(StaffView):
@@ -226,6 +228,7 @@ class StaffHoldView(StaffView):
             cast(User, request.user),
             data.validated_data["occurrence"],
             data.validated_data["seat_keys"],
+            tiers=data.validated_data.get("tiers"),
         )
         return Response(hold_data(hold), status=201)
 

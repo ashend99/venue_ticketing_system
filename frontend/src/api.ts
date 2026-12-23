@@ -17,6 +17,22 @@ function cookie(name: string): string {
 
 let csrfReady = false
 
+let sessionEndedHandler: (() => void) | null = null
+
+/** Registers what to do when the server says the staff session is over. Returns an undo. */
+export function onSessionEnded(handler: () => void): () => void {
+  sessionEndedHandler = handler
+  return () => {
+    if (sessionEndedHandler === handler) sessionEndedHandler = null
+  }
+}
+
+/** True when the answer means "you are not signed in (any more)", not "you may not do this". */
+function isSignedOut(status: number, data: unknown): boolean {
+  const detail = data && typeof data === 'object' && 'detail' in data ? String(data.detail) : ''
+  return status === 401 || (status === 403 && detail.startsWith('Authentication credentials'))
+}
+
 async function ensureCsrf(): Promise<void> {
   if (csrfReady || cookie('csrftoken')) {
     csrfReady = true
@@ -43,6 +59,8 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   const text = await response.text()
   const data = text ? JSON.parse(text) : null
   if (!response.ok) {
+    // Sign-in attempts and the first "who am I" check are expected to be refused.
+    if (isSignedOut(response.status, data) && !path.startsWith('/auth/')) sessionEndedHandler?.()
     const message =
       (data && typeof data === 'object' && 'detail' in data && String(data.detail)) ||
       'Something went wrong. Please try again.'

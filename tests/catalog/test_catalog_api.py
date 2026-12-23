@@ -7,6 +7,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from tests.accounts.factories import make_user
+from tests.booking.helpers import on_sale_occurrence
 from tests.catalog.helpers import (
     NOW,
     START,
@@ -17,7 +18,7 @@ from tests.catalog.helpers import (
     tier,
 )
 from venue_ticketing.catalog import services
-from venue_ticketing.catalog.models import Event, Occurrence
+from venue_ticketing.catalog.models import Event, Occurrence, SectionTier
 
 pytestmark = pytest.mark.django_db
 
@@ -81,6 +82,8 @@ def test_unknown_events_tiers_and_dates_give_not_found() -> None:
         ("put", f"{A}/events/{missing}/section-prices"),
         ("post", f"{A}/events/{missing}/occurrences"),
         ("post", f"{A}/events/{missing}/bulk-schedule"),
+        ("post", f"{A}/events/{missing}/publish-all"),
+        ("delete", f"{A}/events/{missing}"),
         ("patch", f"{A}/tiers/{missing}"),
         ("patch", f"{A}/occurrences/{missing}"),
         ("delete", f"{A}/occurrences/{missing}"),
@@ -113,7 +116,7 @@ def test_tiers_can_be_added_priced_and_assigned_to_sections() -> None:
         f"{A}/events/{event.pk}/section-prices",
         {
             "layout": str(layout.pk),
-            "assignments": {"A": front.json()["id"], "B": back.json()["id"]},
+            "assignments": {"A": [front.json()["id"]], "B": [back.json()["id"]]},
         },
         format="json",
     )
@@ -123,13 +126,13 @@ def test_tiers_can_be_added_priced_and_assigned_to_sections() -> None:
     foreign = str(uuid4())
     refused = client.put(
         f"{A}/events/{event.pk}/section-prices",
-        {"layout": str(layout.pk), "assignments": {"A": foreign}},
+        {"layout": str(layout.pk), "assignments": {"A": [foreign]}},
         format="json",
     )
     assert refused.status_code == 400
     bad_section = client.put(
         f"{A}/events/{event.pk}/section-prices",
-        {"layout": str(layout.pk), "assignments": {"Z": front.json()["id"]}},
+        {"layout": str(layout.pk), "assignments": {"Z": [front.json()["id"]]}},
         format="json",
     )
     assert bad_section.status_code == 400
@@ -246,7 +249,7 @@ def test_publishing_with_problems_says_what_is_missing() -> None:
     occurrence = make_occurrence(event, START)
     response = _client().post(f"{A}/occurrences/{occurrence.pk}/publish")
     assert response.status_code == 400
-    assert "not been accepted" in response.json()["detail"]
+    assert "not been confirmed" in response.json()["detail"]
     assert _client().post(f"{A}/occurrences/{occurrence.pk}/pause").status_code == 400
     assert (
         _client()
@@ -287,3 +290,74 @@ def test_a_draft_reports_room_clashes_for_the_warning() -> None:
     assert len(entry["clashes"]) == 1
     assert Event.objects.count() == 1 and NOW
     assert tier(event, "Front price").amount_minor == 5000
+
+
+def test_an_event_with_only_drafts_can_be_deleted_but_not_after_publishing() -> None:
+    layout = make_layout()
+    draft_only = make_event(layout, "Draft only")
+    make_occurrence(draft_only)
+    published = make_event(
+        layout,
+        "Published",
+    )
+    publish(published)
+
+    ok = _client().delete(f"{A}/events/{draft_only.pk}")
+    refused = _client().delete(f"{A}/events/{published.pk}")
+
+    assert ok.status_code == 204
+    assert not Event.objects.filter(pk=draft_only.pk).exists()
+    assert not Occurrence.objects.filter(event_id=draft_only.pk).exists()
+    assert refused.status_code == 400
+    assert "Cancel its dates" in refused.json()["detail"]
+    assert Event.objects.filter(pk=published.pk).exists()
+
+
+def test_publish_all_publishes_the_drafts_and_reports_failures() -> None:
+    layout = make_layout()
+    event = make_event(layout)
+    make_occurrence(event)
+    unpriced = services.create_event(None, "No prices", layout=layout, use_templates=False)
+    make_occurrence(unpriced)
+
+    good = _client().post(f"{A}/events/{event.pk}/publish-all").json()
+    bad = _client().post(f"{A}/events/{unpriced.pk}/publish-all").json()
+
+    assert good == {"published": 1, "failed": {}}
+    assert bad["published"] == 0
+    (message,) = bad["failed"].values()
+    # Each section is named once, not once per seat.
+    assert message.startswith("No price is set for:")
+    assert message.count(",") == 1
+
+
+def test_a_template_price_can_be_deleted_but_a_price_in_use_cannot() -> None:
+    client = _client()
+    template = client.post(
+        f"{A}/price-templates", {"name": "Adult", "amount_minor": 5000}, format="json"
+    ).json()
+    assert client.delete(f"{A}/tiers/{template['id']}").status_code == 204
+    assert client.get(f"{A}/price-templates").json() == []
+
+    layout = make_layout()
+    event = services.create_event(None, "Gala", layout=layout, use_templates=False)
+    tier = services.add_tier(None, event, "Front", 5000)
+    services.assign_sections(None, event, layout, {"A": [tier]})
+    refused = client.delete(f"{A}/tiers/{tier.pk}")
+    assert refused.status_code == 400
+    assert "Price by section" in refused.json()["detail"]
+    assert client.delete(f"{A}/tiers/{uuid4()}").status_code == 404
+
+
+def test_a_price_used_by_a_published_date_cannot_be_deleted() -> None:
+    occurrence = on_sale_occurrence()
+    client = _client()
+    tier = occurrence.event.tiers.first()
+    assert tier is not None
+    # Unlink the section choice so only the seats of the published date still use it.
+    SectionTier.objects.filter(tier=tier).delete()
+
+    response = client.delete(f"{A}/tiers/{tier.pk}")
+
+    assert response.status_code == 400
+    assert "published date" in response.json()["detail"]

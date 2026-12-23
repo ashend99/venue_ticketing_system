@@ -6,6 +6,8 @@ import OrderPage from './OrderPage'
 import ScannerPage from './ScannerPage'
 import Shell from './Shell'
 import SignInScreen from './screens/SignInScreen'
+import HomePage from './site/HomePage'
+import SiteLayout from './site/SiteLayout'
 import './app.css'
 
 function Gate() {
@@ -14,21 +16,36 @@ function Gate() {
   return user ? <Shell /> : <SignInScreen />
 }
 
-/** The admin panel for tenant staff. */
+/** The staff dashboard (main address) and the buyer website (under /site). */
 export default function App() {
-  // Buyers open /events/<id> and need no sign-in.
-  const match = window.location.pathname.match(/^\/events\/([0-9a-f-]{36})$/)
-  if (match) return <BuyerEventPage eventId={match[1]} />
-  const order = window.location.pathname.match(/^\/orders\/([0-9a-f-]{36})$/)
+  const path = window.location.pathname
   const token = new URLSearchParams(window.location.search).get('token') ?? ''
-  if (order) return <OrderPage orderId={order[1]} token={token} />
-  if (window.location.pathname === '/scan') return <ScannerPage />
-  if (window.location.pathname === '/my-tickets') return <MyTicketsPage token={token} />
-  const pay = window.location.pathname.match(/^\/pay\/fake\/([\w-]+)$/)
-  if (pay) return <FakePayPage sessionId={pay[1]} />
+  if (path === '/scan') return <ScannerPage />
+
+  // The buyer website lives under /site; everything else is the staff dashboard.
+  if (path !== '/site' && !path.startsWith('/site/'))
+    return (
+      <AuthProvider>
+        <Gate />
+      </AuthProvider>
+    )
+
+  const event = path.match(/^\/site\/events\/([0-9a-f-]{36})$/)
+  const order = path.match(/^\/site\/orders\/([0-9a-f-]{36})$/)
+  const pay = path.match(/^\/site\/pay\/fake\/([\w-]+)$/)
   return (
-    <AuthProvider>
-      <Gate />
-    </AuthProvider>
+    <SiteLayout>
+      {event ? (
+        <BuyerEventPage eventId={event[1]} />
+      ) : order ? (
+        <OrderPage orderId={order[1]} token={token} />
+      ) : path === '/site/my-tickets' ? (
+        <MyTicketsPage token={token} />
+      ) : pay ? (
+        <FakePayPage sessionId={pay[1]} />
+      ) : (
+        <HomePage />
+      )}
+    </SiteLayout>
   )
 }

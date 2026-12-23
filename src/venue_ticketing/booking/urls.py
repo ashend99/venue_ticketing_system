@@ -7,6 +7,7 @@ from . import views
 urlpatterns = [
     path("occurrences/<uuid:occurrence_id>/availability", views.AvailabilityView.as_view()),
     path("occurrences/<uuid:occurrence_id>/quote", views.QuoteView.as_view()),
+    path("occurrences/<uuid:occurrence_id>/prices", views.PricesView.as_view()),
     path("holds", views.HoldCreateView.as_view()),
     path("holds/current", views.HoldCurrentView.as_view()),
     path("holds/<uuid:hold_id>", views.HoldDetailView.as_view()),

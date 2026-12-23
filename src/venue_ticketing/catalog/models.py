@@ -78,15 +78,23 @@ class PriceTier(BaseModel):
 
 
 class SectionTier(BaseModel):
-    """Which price tier a section of a layout uses for an event."""
+    """A price option a section of a layout offers for an event (for example Adult or Child).
+
+    A section can have several. The one with the lowest ``sort_order`` is the default: it is what
+    a seat is priced at until the buyer picks another.
+    """
 
     event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="section_tiers")
     section = models.ForeignKey(Section, on_delete=models.CASCADE, related_name="+")
     tier = models.ForeignKey(PriceTier, on_delete=models.CASCADE, related_name="section_tiers")
+    sort_order = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
+        ordering = ["sort_order", "created_at"]
         constraints = [
-            models.UniqueConstraint(fields=["event", "section"], name="one_tier_per_section_event")
+            models.UniqueConstraint(
+                fields=["event", "section", "tier"], name="one_row_per_section_tier"
+            )
         ]
 
 

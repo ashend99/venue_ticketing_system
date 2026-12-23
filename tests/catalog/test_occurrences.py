@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from django.db import connection
+from django.utils import timezone
 
 from tests.accounts.factories import make_user
 from tests.catalog.helpers import (
@@ -202,7 +203,7 @@ def test_publishing_twice_publishes_once() -> None:
 
 def test_a_failed_publish_leaves_no_seat_records() -> None:
     occurrence = make_occurrence(make_event(make_layout(accept=False)))
-    with pytest.raises(CatalogError, match="not been accepted"):
+    with pytest.raises(CatalogError, match="not been confirmed"):
         services.publish_occurrence(occurrence, now=NOW)
     assert occurrence.seats.count() == 0
     occurrence.refresh_from_db()
@@ -541,3 +542,11 @@ def test_publishing_many_reports_progress_and_is_safe_to_repeat() -> None:
     assert list(first["failed"]) == [str(bad.pk)]
     assert again["published"] == 2  # already published ones are skipped quietly, not duplicated
     assert OccurrenceSeat.objects.filter(occurrence__in=ok).count() == 12
+
+
+def test_a_start_in_the_past_says_so_instead_of_a_sales_time_error() -> None:
+    event = make_event(make_layout())
+    past = timezone.now() - timedelta(hours=2)
+
+    with pytest.raises(CatalogError, match="start must be in the future"):
+        services.create_occurrence(None, event, past, past + timedelta(hours=2))

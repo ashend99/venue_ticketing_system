@@ -192,6 +192,8 @@ def test_a_locked_account_cannot_finish_the_second_step() -> None:
     )
 
     assert response.status_code == 401
+    assert response.json()["code"] == "locked"
+    assert "locked for" in response.json()["detail"]
     assert _signed_out(client)
 
 

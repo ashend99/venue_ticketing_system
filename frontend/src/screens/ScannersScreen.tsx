@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '../api'
 import { useAuth } from '../AuthContext'
 import { formatDateTime } from '../format'
+import { Notices, PageHeader } from '../ui'
 import { useDisplaySettings } from '../useDisplaySettings'
 
 interface Device {
@@ -93,9 +94,11 @@ export default function ScannersScreen() {
 
   return (
     <section>
-      <h1>Scanners</h1>
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
+      <PageHeader
+        title="Scanners"
+        subtitle="Pair phones for scanning at the door, or admit a ticket by hand."
+      />
+      <Notices message={message} error={error} />
 
       {canManage && (
         <>
@@ -104,13 +107,15 @@ export default function ScannersScreen() {
             Make a code, then open <code>/scan</code> on the phone and enter it. The code works once
             and runs out in 10 minutes.
           </p>
-          <label>
-            Name of the scanner
-            <input value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
-          <button type="button" onClick={() => void makeCode()} disabled={!name.trim()}>
-            Make a code
-          </button>
+          <div className="toolbar-row">
+            <label>
+              Name of the scanner
+              <input value={name} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <button type="button" onClick={() => void makeCode()} disabled={!name.trim()}>
+              Make a code
+            </button>
+          </div>
           {code && (
             <p role="status">
               Code: <strong>{code.code}</strong> (until {formatDateTime(code.expires_at, zone)})
@@ -151,22 +156,27 @@ export default function ScannersScreen() {
       {canAdmit && (
         <>
           <h2>Admit by hand</h2>
-          <label>
-            Find a ticket by name, email or order reference
-            <input value={query} onChange={(e) => setQuery(e.target.value)} />
-          </label>
-          <button type="button" onClick={() => void search()} disabled={!query.trim()}>
-            Find
-          </button>
-          <ul>
+          <div className="toolbar-row">
+            <label>
+              Find a ticket by name, email or order reference
+              <input value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
+            <button type="button" onClick={() => void search()} disabled={!query.trim()}>
+              Find
+            </button>
+          </div>
+          <ul className="rows">
             {found.map((t) => (
               <li key={t.id}>
-                Seat {t.seat_key} · {t.event} · {formatDateTime(t.starts_at, zone)} · order{' '}
-                {t.order_reference} ·{' '}
-                {t.status === 'used' ? `used ${formatDateTime(t.used_at ?? '', zone)}` : 'not used'}
+                <span className="row-main">
+                  Seat {t.seat_key} · {t.event} · {formatDateTime(t.starts_at, zone)} · order{' '}
+                  {t.order_reference} ·{' '}
+                  {t.status === 'used'
+                    ? `used ${formatDateTime(t.used_at ?? '', zone)}`
+                    : 'not used'}
+                </span>
                 {t.status === 'valid' && (
-                  <>
-                    {' '}
+                  <div className="toolbar-row">
                     <label>
                       Reason for {t.seat_key}
                       <input
@@ -177,7 +187,7 @@ export default function ScannersScreen() {
                     <button type="button" onClick={() => void admit(t)}>
                       Admit seat {t.seat_key}
                     </button>
-                  </>
+                  </div>
                 )}
               </li>
             ))}

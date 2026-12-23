@@ -18,6 +18,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY manage.py ./
 COPY src ./src
+# The 3D room models. Mount another folder here (or set ROOM_MODELS_DIR) to add more.
+COPY room-models ./room-models
 
 # Run as an ordinary user, never as root.
 RUN useradd --create-home app && chown -R app /app

@@ -7,7 +7,9 @@ import type { OrderInfo } from './types'
 export default function MyTicketsPage({ token }: { token: string }) {
   const [orders, setOrders] = useState<OrderInfo[] | null>(null)
   const [email, setEmail] = useState('')
-  const [sent, setSent] = useState(false)
+  // What the server said about this email: found and sent, not found, or a limit.
+  const [answer, setAnswer] = useState<{ status: string; detail: string } | null>(null)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     api<{ orders: OrderInfo[] }>(
@@ -20,33 +22,35 @@ export default function MyTicketsPage({ token }: { token: string }) {
   }, [token])
 
   const request = async () => {
-    await api('POST', '/my-tickets/email-link', { email })
-    setSent(true)
+    setError('')
+    try {
+      setAnswer(await api('POST', '/my-tickets/email-link', { email }))
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Something went wrong.')
+    }
   }
 
   if (orders)
     return (
-      <main className="card buyer">
+      <div className="site-page narrow">
         <h1>Your tickets</h1>
         <ul>
           {orders.map((order) => (
             <li key={order.id}>
-              <a href={`/orders/${order.id}`}>
+              <a href={`/site/orders/${order.id}`}>
                 {order.occurrence.event} · {order.reference}
               </a>
             </li>
           ))}
         </ul>
-      </main>
+      </div>
     )
 
   return (
-    <main className="card buyer">
+    <div className="site-page narrow">
       <h1>Find my tickets</h1>
-      {sent ? (
-        <p role="status">
-          If there are tickets for that email, we have sent a link. It works once.
-        </p>
+      {answer?.status === 'sent' ? (
+        <p role="status">{answer.detail}</p>
       ) : (
         <>
           <label>
@@ -56,8 +60,10 @@ export default function MyTicketsPage({ token }: { token: string }) {
           <button onClick={request} disabled={!email}>
             Email me a link
           </button>
+          {answer && <p role="alert">{answer.detail}</p>}
+          {error && <p role="alert">{error}</p>}
         </>
       )}
-    </main>
+    </div>
   )
 }

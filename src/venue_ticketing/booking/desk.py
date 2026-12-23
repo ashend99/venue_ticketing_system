@@ -52,7 +52,11 @@ class Sale:
 
 
 def staff_hold(
-    user: User, occurrence_id: UUID, seat_keys: list[str], now: datetime | None = None
+    user: User,
+    occurrence_id: UUID,
+    seat_keys: list[str],
+    now: datetime | None = None,
+    tiers: dict[str, UUID] | None = None,
 ) -> Hold:
     """Hold seats for a staff member while a buyer decides. Replaces their earlier hold.
 
@@ -61,11 +65,12 @@ def staff_hold(
         occurrence_id: Primary key of the showing.
         seat_keys: Keys of the seats to hold.
         now: Current time; passed in by tests, otherwise read from the database clock.
+        tiers: Optional map of seat key to the price option chosen for it.
 
     Returns:
         The new hold, using the staff time and seat limits.
     """
-    return create_hold(user.pk, occurrence_id, seat_keys, now, staff=True)
+    return create_hold(user.pk, occurrence_id, seat_keys, now, staff=True, tiers=tiers)
 
 
 def _check_method(method: str, channel: str, reference: str, name: str, reason: str) -> None:

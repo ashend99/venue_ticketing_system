@@ -414,7 +414,7 @@ def _send_link(order: Order, change: SeatChange) -> dict[str, str]:
     """
     try:
         url = payments.start_change_checkout(
-            change.pk, f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}"
+            change.pk, f"{settings.PUBLIC_BASE_URL}/site/orders/{order.pk}"
         )
     except payments.PaymentUnavailableError:
         # Free the new seat again; the buyer keeps the old one and staff can try again.

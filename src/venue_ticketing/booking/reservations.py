@@ -78,9 +78,9 @@ def seat_range(occurrence_id: UUID, first_key: str, last_key: str) -> list[str]:
     if occurrence is None:
         raise BookingError("not_found", "We could not find that date.", status=404)
     keys = list(
-        occurrence.layout.seats.order_by("sort_order", "seat_key").values_list(
-            "seat_key", flat=True
-        )
+        occurrence.layout.seats.filter(excluded=False)
+        .order_by("sort_order", "seat_key")
+        .values_list("seat_key", flat=True)
     )
     if first_key not in keys or last_key not in keys:
         raise BookingError("seat_unavailable", "That seat does not exist.", [first_key, last_key])
@@ -132,7 +132,9 @@ def reserve(
             "reservation_too_long", "A reservation cannot last past the time sales close."
         )
 
-    seats = {s.seat_key: s for s in Seat.objects.filter(layout=occurrence.layout_id)}
+    seats = {
+        s.seat_key: s for s in Seat.objects.filter(layout=occurrence.layout_id, excluded=False)
+    }
     missing = [key for key in seat_keys if key not in seats]
     if missing:
         raise BookingError("seat_unavailable", "Some seats do not exist.", missing, 409)

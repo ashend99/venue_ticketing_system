@@ -54,6 +54,48 @@ describe('sign in', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Wrong email or password.')
   })
 
+  it('shows the server reason, including how long a locked account stays locked', async () => {
+    mockApi({
+      ...signedOut,
+      'POST /auth/login': () => ({
+        status: 401,
+        json: {
+          code: 'locked',
+          detail: 'Too many wrong attempts. This account is locked for 12 minutes.',
+        },
+      }),
+    })
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Sign in' })
+    type('Email', 'ana@example.com')
+    type('Password', 'nope')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('locked for 12 minutes')
+  })
+
+  it('goes back to sign-in with a note when the session ends while working', async () => {
+    let signedIn = true
+    mockApi({
+      'GET /admin/approvals?scope=to_decide': () => ({ json: [] }),
+      'GET /display-settings': () => ({ json: { tenant_name: 'Riverside', time_zone: 'UTC' } }),
+      'GET /auth/me': () =>
+        signedIn
+          ? { json: makeUser('owner', { 'settings.manage': 'allowed' }) }
+          : { status: 403, json: {} },
+      'GET /admin/setup': () => {
+        signedIn = false
+        return {
+          status: 403,
+          json: { detail: 'Authentication credentials were not provided.' },
+        }
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Setup' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Your session ended')
+  })
+
   it('asks for the code when the account needs the second step', async () => {
     mockApi({
       ...signedOut,

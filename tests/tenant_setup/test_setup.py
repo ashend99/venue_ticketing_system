@@ -7,7 +7,7 @@ from tests.accounts.factories import make_user
 from tests.catalog.helpers import make_layout
 from venue_ticketing.audit.models import AuditEntry
 from venue_ticketing.catalog import services as catalog
-from venue_ticketing.core.models import TenantSettings
+from venue_ticketing.core.models import TenantSettings, TermsVersion
 from venue_ticketing.tenant_setup import services
 from venue_ticketing.tenant_setup.services import SetupError
 
@@ -206,6 +206,21 @@ def test_changing_the_terms_moves_to_a_new_terms_version() -> None:
     assert TenantSettings.load().terms_version == "1"
 
 
+def test_every_version_of_the_terms_is_kept_and_listed_newest_first() -> None:
+    owner = make_user("owner")
+    services.update_settings(owner, {"terms_text": "First terms."})
+    services.update_settings(owner, {"terms_text": "Second terms."})
+
+    history = _client().get(SETUP).json()["terms_history"]
+
+    assert [(h["version"], h["text"]) for h in history] == [
+        ("3", "Second terms."),
+        ("2", "First terms."),
+        ("1", ""),
+    ]
+    assert str(TermsVersion.objects.get(version="2")) == "Terms version 2"
+
+
 def test_the_setup_answer_carries_the_drop_down_choices() -> None:
     options = _client().get(SETUP).json()["options"]
     assert "Asia/Colombo" in options["time_zones"] and options["time_zones"][0] == "UTC"
@@ -224,6 +239,7 @@ def test_buyers_can_read_the_terms_and_the_cancelling_rules_before_paying() -> N
         },
     )
     public = APIClient().get("/api/v1/display-settings").json()
+    assert public["live"] is False
     assert public["terms_text"] == "No refunds after entry."
     assert public["site_cancellation_enabled"] is True
     assert public["site_cancellation_rules"] == [{"hours_before": 48, "percent": 100}]

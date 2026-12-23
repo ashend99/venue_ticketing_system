@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 
 import { api, ApiError } from './api'
 import type {
@@ -8,7 +8,12 @@ import type {
   OrderInfo,
   PublicLayout,
 } from './types'
+import SeatMap2D from './seatmap/SeatMap2D'
+import { TicketTypes, tiersToSend, usePriceOptions } from './TicketTypes'
 import { useDisplaySettings } from './useDisplaySettings'
+
+// The 3D viewer (and the 3D engine behind it) is only downloaded when a buyer asks for it.
+const SeatViewer3D = lazy(() => import('./seatmap/SeatViewer3D'))
 
 const POLL_MS = 5000
 
@@ -29,6 +34,11 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
   const [availability, setAvailability] = useState('')
   const [chosen, setChosen] = useState<string[]>([])
   const [hold, setHold] = useState<HoldInfo | null>(null)
+  const [view, setView] = useState<'2d' | '3d'>('2d')
+  const options = usePriceOptions(occurrenceId)
+  // The price of the seats picked so far, asked from the server so it is exactly what a hold uses.
+  const [quote, setQuote] = useState<{ key: string; total: string } | null>(null)
+  const [picked, setPicked] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [form, setForm] = useState({ email: '', name: '', terms: false, marketing: false })
   const [busy, setBusy] = useState(false)
@@ -80,6 +90,29 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
       current.includes(key) ? current.filter((k) => k !== key) : [...current, key],
     )
 
+  // Re-price the picked seats whenever the picks or their ticket types change.
+  const tiersKey = JSON.stringify(tiersToSend(chosen, layout?.seats ?? [], options, picked) ?? {})
+  const quoteKey = `${chosen.join(',')}|${tiersKey}`
+  useEffect(() => {
+    if (chosen.length === 0) return
+    let live = true
+    api<{ total_display: string }>('POST', `/occurrences/${occurrenceId}/quote`, {
+      seat_keys: chosen,
+      tiers: JSON.parse(tiersKey) as Record<string, string>,
+    }).then(
+      (answer) => live && setQuote({ key: quoteKey, total: answer.total_display }),
+      () => undefined,
+    )
+    return () => {
+      live = false
+    }
+    // chosen is part of quoteKey; leaving it out avoids asking again on identical picks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quoteKey, occurrenceId])
+
+  const sectionOf = (seatKey: string) =>
+    layout?.seats.find((s) => s.seat_key === seatKey)?.section ?? ''
+
   const describe = (caught: unknown): string => {
     if (caught instanceof ApiError) {
       const body = caught.body as { code?: string; seat_keys?: string[] } | null
@@ -95,7 +128,12 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
     setError('')
     try {
       setHold(
-        await api<HoldInfo>('POST', '/holds', { occurrence: occurrenceId, seat_keys: chosen }),
+        await api<HoldInfo>('POST', '/holds', {
+          occurrence: occurrenceId,
+          seat_keys: chosen,
+          // Only seats whose section offers several prices need a choice sent.
+          tiers: tiersToSend(chosen, layout?.seats ?? [], options, picked),
+        }),
       )
     } catch (caught) {
       setError(describe(caught))
@@ -123,7 +161,7 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
         marketing_consent: form.marketing,
       })
       // The order link is kept in the address so the page still works if the cookie is lost.
-      const next = `/orders/${order.id}?token=${order.order_token}`
+      const next = `/site/orders/${order.id}?token=${order.order_token}`
       if (order.payment === 'ready' && order.checkout_url)
         window.location.assign(order.checkout_url)
       else window.location.assign(next)
@@ -137,15 +175,23 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
 
   if (!layout) return error ? <p role="alert">{error}</p> : <p>Loading seats…</p>
 
+  // The 3D view needs a model for this layout and a position for its seats.
+  const has3d = !!layout.model && layout.seats.some((seat) => seat.x != null)
+
   if (hold)
     return (
-      <section aria-label="Checkout">
-        <h2>Your seats</h2>
+      <section aria-label="Checkout" className="site-step">
+        <h2>
+          <span className="step-no">3</span> Your seats
+        </h2>
         <p role="status">Held for {Math.ceil(hold.seconds_left / 60)} minutes</p>
         <ul>
           {hold.items.map((item) => (
             <li key={item.seat_key}>
               {item.seat_key}: {item.price_display}
+              {(options[sectionOf(item.seat_key)]?.length ?? 0) > 1 && item.tier && (
+                <small> ({item.tier})</small>
+              )}
             </li>
           ))}
         </ul>
@@ -209,30 +255,49 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
     )
 
   return (
-    <section aria-label="Choose seats">
-      <h2>Choose your seats</h2>
-      {layout.sections.map((section) => (
-        <fieldset key={section.key}>
-          <legend>{section.name}</legend>
-          {layout.seats
-            .filter((seat) => seat.section === section.key)
-            .map((seat) => {
-              const state = statusByKey.get(seat.seat_key) ?? 'A'
-              const free = state === 'A'
-              return (
-                <button
-                  key={seat.seat_key}
-                  aria-pressed={chosen.includes(seat.seat_key)}
-                  aria-label={`Seat ${seat.seat_key}${free ? '' : ' unavailable'}`}
-                  disabled={!free}
-                  onClick={() => toggle(seat.seat_key)}
-                >
-                  {seat.seat_key}
-                </button>
-              )
-            })}
-        </fieldset>
-      ))}
+    <section aria-label="Choose seats" className="site-step">
+      <h2>
+        <span className="step-no">2</span> Choose your seats
+      </h2>
+      <p className="seat-legend" aria-hidden="true">
+        <span className="swatch free" /> Available <span className="swatch picked" /> Yours{' '}
+        <span className="swatch taken" /> Taken
+      </p>
+      {has3d && (
+        <div className="view-toggle" role="group" aria-label="Seat view">
+          <button type="button" aria-pressed={view === '2d'} onClick={() => setView('2d')}>
+            2D map
+          </button>
+          <button type="button" aria-pressed={view === '3d'} onClick={() => setView('3d')}>
+            3D view
+          </button>
+        </div>
+      )}
+      {view === '3d' && has3d ? (
+        <Suspense fallback={<p>Loading the 3D view…</p>}>
+          <SeatViewer3D
+            model={layout.model!}
+            seats={layout.seats}
+            statusByKey={statusByKey}
+            chosen={chosen}
+            onToggle={toggle}
+          />
+        </Suspense>
+      ) : (
+        <SeatMap2D layout={layout} statusByKey={statusByKey} chosen={chosen} onToggle={toggle} />
+      )}
+      <TicketTypes
+        chosen={chosen}
+        seats={layout.seats}
+        options={options}
+        picked={picked}
+        onPick={(seatKey, tierId) => setPicked({ ...picked, [seatKey]: tierId })}
+      />
+      {chosen.length > 0 && quote?.key === quoteKey && (
+        <p className="seat-total" role="status">
+          {chosen.length} {chosen.length === 1 ? 'seat' : 'seats'} · Total {quote.total}
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       <button onClick={holdSeats} disabled={busy || chosen.length === 0}>
         Hold {chosen.length || ''} seat{chosen.length === 1 ? '' : 's'}

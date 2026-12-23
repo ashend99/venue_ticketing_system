@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, within, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from './App'
@@ -63,11 +63,11 @@ const setupState = (done = false, live = false) => ({
 })
 
 describe('menu', () => {
-  it('shows Setup, Events and Layouts only to people allowed them', async () => {
+  it('shows Setup, Events and Rooms only to people allowed them', async () => {
     mockApi({ ...base, 'GET /auth/me': () => ({ json: makeUser('box_office') }) })
     render(<App />)
     await screen.findByRole('button', { name: 'Approvals' })
-    for (const name of ['Setup', 'Events', 'Layouts']) {
+    for (const name of ['Setup', 'Events', 'Rooms']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
   })
@@ -133,6 +133,7 @@ const layout = {
 }
 const tree = (rooms = 1, locations = 1) => ({
   levels: { show_locations: locations > 1, show_rooms: rooms > 1, show_layouts: false },
+  models: [{ key: 'auditorium', name: 'Auditorium (150 seats)' }],
   locations: Array.from({ length: locations }, (_, i) => ({
     id: `p${i}`,
     name: `Place ${i}`,
@@ -141,107 +142,10 @@ const tree = (rooms = 1, locations = 1) => ({
       id: `r${j}`,
       name: `Room ${j}`,
       gap_minutes: 0,
+      model: '',
       layouts: i === 0 && j === 0 ? [layout] : [],
     })),
   })),
-})
-
-describe('layouts screen', () => {
-  it('hides place and room names when each has one choice', async () => {
-    mockApi({ ...base, 'GET /admin/venues': () => ({ json: tree() }) })
-    render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Layouts' }))
-    expect(await screen.findByText(/6 seats/)).toHaveTextContent('1 out of service')
-    expect(screen.getByText(/editing makes a copy/)).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Place 0' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Room 0' })).not.toBeInTheDocument()
-  })
-
-  it('shows places and rooms when there is more than one', async () => {
-    mockApi({ ...base, 'GET /admin/venues': () => ({ json: tree(2, 2) }) })
-    render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Layouts' }))
-    expect(await screen.findByRole('heading', { name: 'Place 1' })).toBeInTheDocument()
-    expect(screen.getAllByRole('heading', { name: 'Room 1' }).length).toBeGreaterThan(0)
-  })
-
-  it('saves a seat list, accepts and copies a layout', async () => {
-    const calls = mockApi({
-      ...base,
-      'GET /admin/venues': () => ({ json: tree() }),
-      'PUT /admin/layouts/l1/seats': () => ({ json: layout }),
-      'POST /admin/layouts/l1/accept': () => ({ json: layout }),
-      'POST /admin/layouts/l1/copy': () => ({ status: 201, json: layout }),
-    })
-    render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Layouts' }))
-    fireEvent.change(await screen.findByLabelText('Seat list for Concert'), {
-      target: { value: '{"sections":[],"seats":[]}' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Save seat list' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('Seats saved.')
-    expect(calls.find((c) => c.key === 'PUT /admin/layouts/l1/seats')?.body).toEqual({
-      sections: [],
-      seats: [],
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Accept layout' }))
-    await waitFor(() =>
-      expect(calls.some((c) => c.key === 'POST /admin/layouts/l1/accept')).toBe(true),
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
-    await waitFor(() =>
-      expect(calls.some((c) => c.key === 'POST /admin/layouts/l1/copy')).toBe(true),
-    )
-  })
-
-  it('refuses a seat list that is not valid JSON before calling the server', async () => {
-    const calls = mockApi({ ...base, 'GET /admin/venues': () => ({ json: tree() }) })
-    render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Layouts' }))
-    fireEvent.change(await screen.findByLabelText('Seat list for Concert'), {
-      target: { value: 'nope' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Save seat list' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('not valid JSON')
-    expect(calls.some((c) => c.key.startsWith('PUT'))).toBe(false)
-  })
-
-  it('adds a first room and then a layout when nothing exists yet', async () => {
-    let rooms = false
-    const calls = mockApi({
-      ...base,
-      'GET /admin/venues': () => ({
-        json: rooms ? tree() : { levels: tree().levels, locations: [] },
-      }),
-      'POST /admin/locations': () => ({ status: 201, json: { id: 'p0' } }),
-      'POST /admin/rooms': () => {
-        rooms = true
-        return { status: 201, json: { id: 'r0' } }
-      },
-      'POST /admin/layouts': () => ({ status: 201, json: layout }),
-    })
-    render(<App />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Layouts' }))
-    fireEvent.change(await screen.findByLabelText('Place name'), {
-      target: { value: 'Main building' },
-    })
-    fireEvent.change(screen.getByLabelText('Room name'), { target: { value: 'Hall' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add room' }))
-    expect(await screen.findByRole('heading', { name: 'Add a layout' })).toBeInTheDocument()
-    expect(calls.find((c) => c.key === 'POST /admin/rooms')?.body).toEqual({
-      location: 'p0',
-      name: 'Hall',
-    })
-
-    fireEvent.change(screen.getByLabelText('Layout name'), { target: { value: 'Concert' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add layout' }))
-    await waitFor(() =>
-      expect(calls.find((c) => c.key === 'POST /admin/layouts')?.body).toEqual({
-        room: 'r0',
-        name: 'Concert',
-      }),
-    )
-  })
 })
 
 const occurrence = (over = {}) => ({
@@ -270,9 +174,10 @@ const event = (occurrences = [occurrence()], mode = 'single') => ({
 })
 
 describe('events screen', () => {
-  it('creates an event with the only accepted layout without asking which', async () => {
+  it('creates an event after showing the room and its confirmed layout', async () => {
     const calls = mockApi({
       ...base,
+      'GET /admin/price-templates': () => ({ json: [] }),
       'GET /admin/events': () => ({ json: [] }),
       'GET /admin/venues': () => ({
         json: {
@@ -292,7 +197,9 @@ describe('events screen', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Events' }))
     await screen.findByRole('heading', { name: 'New event' })
-    expect(screen.queryByLabelText('Layout')).not.toBeInTheDocument()
+    // Both are already filled in when there is only one of each.
+    expect(await screen.findByLabelText('Room')).toHaveDisplayValue('Room 0')
+    expect(screen.getByLabelText('Layout')).toHaveDisplayValue('Concert')
     fireEvent.change(await screen.findByLabelText('Event name'), { target: { value: 'Gala' } })
     fireEvent.click(screen.getByRole('button', { name: 'Create event' }))
     await waitFor(() =>
@@ -303,10 +210,25 @@ describe('events screen', () => {
     )
   })
 
+  it('says why an event cannot be created while the layout is not confirmed', async () => {
+    mockApi({
+      ...base,
+      'GET /admin/price-templates': () => ({ json: [] }),
+      'GET /admin/events': () => ({ json: [] }),
+      'GET /admin/venues': () => ({ json: tree() }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Events' }))
+    expect(await screen.findByText(/confirm one of its layouts/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Room')).toHaveDisplayValue('Room 0')
+    expect(screen.getByLabelText('Layout')).toHaveDisplayValue('No confirmed layout')
+  })
+
   it('shows prices in the tenant currency, warnings on drafts, and publishes', async () => {
     let published = false
     const calls = mockApi({
       ...base,
+      'GET /admin/price-templates': () => ({ json: [] }),
       'GET /admin/events': () => ({
         json: [
           event(
@@ -335,11 +257,13 @@ describe('events screen', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Events' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Gala' }))
 
-    expect(await screen.findByText('Front: Rs. 50.00')).toBeInTheDocument()
+    expect(await screen.findByText('Rs. 50.00')).toBeInTheDocument()
+    expect(screen.getByText('Front')).toBeInTheDocument()
     expect(screen.getByText(/No price is set for: Back/)).toBeInTheDocument()
     expect(screen.getByText(/room is already used/)).toBeInTheDocument()
-    // 18:00 UTC is 23:30 in Colombo.
-    expect(screen.getByText(/1 Feb 2030, 23:30/)).toBeInTheDocument()
+    // 18:00 UTC is 23:30 in Colombo; dates are grouped under their day.
+    expect(screen.getByText(/23:30 to/)).toBeInTheDocument()
+    expect(screen.getByText(/Friday,? 1 February 2030/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
     expect(await screen.findByRole('button', { name: 'Pause sales' })).toBeInTheDocument()
@@ -353,6 +277,7 @@ describe('events screen', () => {
   it('offers resume for paused dates, adds prices and dates, and shows server refusals', async () => {
     const calls = mockApi({
       ...base,
+      'GET /admin/price-templates': () => ({ json: [] }),
       'GET /admin/events': () => ({
         json: [
           event(
@@ -383,6 +308,7 @@ describe('events screen', () => {
       }),
     )
 
+    fireEvent.click(screen.getByLabelText(/One date/))
     fireEvent.change(screen.getByLabelText('Starts'), { target: { value: '2030-03-01T10:00' } })
     fireEvent.change(screen.getByLabelText('Ends'), { target: { value: '2030-03-01T12:00' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add date' }))
@@ -397,7 +323,7 @@ describe("buyer's event page", () => {
   const id = '11111111-1111-1111-1111-111111111111'
 
   it('shows one date without a picker, with prices in the tenant currency', async () => {
-    open(`/events/${id}`)
+    open(`/site/events/${id}`)
     mockApi({
       'GET /display-settings': base['GET /display-settings'],
       [`GET /events/${id}`]: () => ({
@@ -406,15 +332,20 @@ describe("buyer's event page", () => {
     })
     render(<App />)
     expect(await screen.findByRole('heading', { name: 'Gala' })).toBeInTheDocument()
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: /date/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /23:30/ })).not.toBeInTheDocument()
     expect(screen.getByText(/1 Feb 2030, 23:30/)).toBeInTheDocument()
-    expect(screen.getByText('Front: Rs. 50.00')).toBeInTheDocument()
-    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
-    expect(await screen.findByText('Riverside')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('list', { name: 'Prices' })).getByText('Rs. 50.00'),
+    ).toBeVisible()
+    // The staff menu is not on the buyer site; the site's own links are.
+    expect(screen.queryByRole('navigation', { name: 'Main menu' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Find my tickets' })).toBeInTheDocument()
+    expect((await screen.findAllByText('Riverside')).length).toBeGreaterThan(0)
   })
 
   it('lets the buyer pick among several dates', async () => {
-    open(`/events/${id}`)
+    open(`/site/events/${id}`)
     const second = occurrence({
       id: 'o2',
       starts_at: '2030-02-02T18:00:00Z',
@@ -427,18 +358,81 @@ describe("buyer's event page", () => {
       }),
     })
     render(<App />)
-    const picker = await screen.findByLabelText('Choose a date and time')
-    fireEvent.change(picker, { target: { value: 'o2' } })
-    expect(await screen.findByText(/Coming soon/)).toBeInTheDocument()
+    // Each date is a time button under its day.
+    fireEvent.click(await screen.findByRole('button', { name: /2 Feb 2030, 23:30/ }))
+    expect(await screen.findByText(/not on sale yet/)).toBeInTheDocument()
   })
 
   it('says so when the event is not available', async () => {
-    open(`/events/${id}`)
+    open(`/site/events/${id}`)
     mockApi({
       'GET /display-settings': base['GET /display-settings'],
       [`GET /events/${id}`]: () => ({ status: 404 }),
     })
     render(<App />)
     expect(await screen.findByRole('alert')).toHaveTextContent('This event is not available.')
+  })
+})
+
+describe('buyer home page', () => {
+  const gala = {
+    id: '11111111-1111-1111-1111-111111111111',
+    name: 'Gala Night',
+    description: 'A night out',
+    image_url: '',
+    schedule_mode: 'multiple',
+    default_layout_id: 'l1',
+    tiers: [
+      { id: 't1', name: 'Front', amount_minor: 5000, amount_display: 'Rs. 50.00' },
+      { id: 't2', name: 'Child', amount_minor: 2000, amount_display: 'Rs. 20.00' },
+    ],
+    section_prices: {},
+    occurrences: [
+      occurrence({ sale_status: 'on_sale', status: undefined }),
+      occurrence({ id: 'o2', starts_at: '2030-02-02T18:00:00Z', sale_status: 'on_sale' }),
+    ],
+  }
+
+  it('lists events as cards with the next date, the lowest price and a link', async () => {
+    window.history.pushState({}, '', '/site')
+    mockApi({
+      'GET /display-settings': () => ({
+        json: { tenant_name: 'Riverside', time_zone: 'Asia/Colombo', live: false },
+      }),
+      'GET /events': () => ({ json: [gala] }),
+    })
+    render(<App />)
+    const card = await screen.findByRole('link', { name: 'Gala Night' })
+    expect(card).toHaveAttribute('href', `/site/events/${gala.id}`)
+    expect(within(card).getByText(/and 1 more date/)).toBeInTheDocument()
+    expect(within(card).getByText('From Rs. 20.00')).toBeInTheDocument()
+    expect(within(card).getByText('On sale')).toBeInTheDocument()
+    // Not live yet: the site says payments are only tests.
+    expect(screen.getByRole('note')).toHaveTextContent('payments here are tests')
+  })
+
+  it('says so when nothing is on sale, and when the events cannot be loaded', async () => {
+    window.history.pushState({}, '', '/site')
+    mockApi({
+      'GET /display-settings': () => ({
+        json: { tenant_name: 'Riverside', time_zone: 'UTC', live: true },
+      }),
+      'GET /events': () => ({ json: [] }),
+    })
+    const { unmount } = render(<App />)
+    expect(await screen.findByText(/no events on sale right now/)).toBeInTheDocument()
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    unmount()
+
+    mockApi({ 'GET /display-settings': () => ({ json: { tenant_name: 'R', time_zone: 'UTC' } }) })
+    render(<App />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the events')
+  })
+
+  it('keeps the staff dashboard at the main address', async () => {
+    window.history.pushState({}, '', '/')
+    mockApi({ 'GET /auth/me': () => ({ status: 403, json: { detail: 'no' } }) })
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
   })
 })

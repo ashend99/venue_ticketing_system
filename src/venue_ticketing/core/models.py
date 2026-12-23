@@ -1,10 +1,10 @@
 """Base models and the tenant's settings."""
 
+import datetime
 import uuid
 from typing import Self
 
 from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator
 from django.db import models
 
 from .currency import is_supported_currency
@@ -128,12 +128,10 @@ class TenantSettings(BaseModel):
     staff_hold_max_seats = models.PositiveIntegerField(default=50)
     # Entry opens this long before a showing starts, and closes when it ends.
     entry_opens_minutes = models.PositiveIntegerField(default=120)
-    # The daily report email: off until the tenant chooses recipients. Sent after this hour
-    # (tenant time) and covers the previous day.
+    # The daily report email: off until the tenant chooses recipients. Sent after this time of
+    # day (tenant time) and covers the previous day.
     daily_report_enabled = models.BooleanField(default=False)
-    daily_report_hour = models.PositiveSmallIntegerField(
-        default=8, validators=[MaxValueValidator(23)]
-    )
+    daily_report_time = models.TimeField(default=datetime.time(8, 0))
     daily_report_recipients = models.TextField(blank=True)
     # Features the central admin switched on for this tenant. None means everything is on, which
     # is also the state before the first heartbeat reply arrives.
@@ -223,3 +221,25 @@ class TenantSettings(BaseModel):
             The amount as display text.
         """
         return format_amount(amount_minor, self.currency_format)
+
+
+class TermsVersion(BaseModel):
+    """One saved version of the terms and refund conditions.
+
+    A new row is added every time the terms change and none is ever edited or removed, so the exact
+    words a buyer accepted can always be read back from the version stored on their order.
+    """
+
+    version = models.CharField(max_length=20, unique=True)
+    text = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        """Name the version.
+
+        Returns:
+            For example "Terms version 3".
+        """
+        return f"Terms version {self.version}"

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Badge, Notices, PageHeader } from '../ui'
 
 import { api, ApiError } from '../api'
 import { useAuth } from '../AuthContext'
@@ -84,9 +85,11 @@ export default function StaffScreen() {
 
   return (
     <section>
-      <h1>Staff and permissions</h1>
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
+      <PageHeader
+        title="Staff and permissions"
+        subtitle="Invite people, switch them off, and choose what each role can do."
+      />
+      <Notices message={message} error={error} />
 
       {canStaff && (
         <>
@@ -98,6 +101,7 @@ export default function StaffScreen() {
                 <th>Email</th>
                 <th>Role</th>
                 <th>Status</th>
+                <th aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -107,7 +111,11 @@ export default function StaffScreen() {
                   <td>{member.email}</td>
                   <td>{member.role_name}</td>
                   <td>
-                    {member.is_active ? 'Active' : 'Switched off'}
+                    <Badge tone={member.is_active ? 'good' : 'bad'}>
+                      {member.is_active ? 'Active' : 'Switched off'}
+                    </Badge>
+                  </td>
+                  <td className="end">
                     <button
                       type="button"
                       onClick={() =>
@@ -142,7 +150,7 @@ export default function StaffScreen() {
           )}
 
           <form onSubmit={invite}>
-            <h3>Invite someone</h3>
+            <h2>Invite someone</h2>
             <label>
               Email
               <input
@@ -164,7 +172,9 @@ export default function StaffScreen() {
                 </select>
               </label>
             )}
-            <button type="submit">Send invitation</button>
+            <div className="form-actions">
+              <button type="submit">Send invitation</button>
+            </div>
           </form>
         </>
       )}

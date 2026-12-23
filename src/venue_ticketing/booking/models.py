@@ -61,6 +61,10 @@ class HoldItem(BaseModel):
     occurrence_seat = models.ForeignKey(OccurrenceSeat, on_delete=models.PROTECT, related_name="+")
     seat_key = models.CharField(max_length=64)
     price_minor = models.PositiveIntegerField()
+    # The price option the buyer chose for this seat; empty means the section's default.
+    tier = models.ForeignKey(
+        "catalog.PriceTier", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
 
     class Meta:
         constraints = [

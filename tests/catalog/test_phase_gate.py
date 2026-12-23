@@ -45,7 +45,7 @@ def test_a_tenant_sets_up_a_room_a_layout_and_an_event_with_several_dates_and_pu
     tiers = {t["name"]: t["id"] for t in event["tiers"]}
     owner.put(
         f"{A}/events/{event['id']}/section-prices",
-        {"layout": layout["id"], "assignments": {"A": tiers["Front"], "B": tiers["Back"]}},
+        {"layout": layout["id"], "assignments": {"A": [tiers["Front"]], "B": [tiers["Back"]]}},
         format="json",
     )
 

@@ -1,29 +1,45 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 
-import { api, ApiError } from '../api'
-import { formatDateTime, SALE_STATUS_LABEL } from '../format'
-import type { EventInfo, OccurrenceInfo, VenueTree } from '../types'
-import { useDisplaySettings } from '../useDisplaySettings'
-import ShowingActions from './ShowingActions'
+import { api } from '../api'
+import { SALE_STATUS_LABEL } from '../format'
+import { useRoute } from '../router'
+import type { EventInfo, VenueTree } from '../types'
+import { Badge, BackLink, ConfirmDialog, Notices, PageHeader, Panel } from '../ui'
+import DatesPanel from './DatesPanel'
+import PriceTemplates from './PriceTemplates'
+import SectionPrices from './SectionPrices'
 
-/** Events, their prices and dates, and publishing. */
+/** A confirmed layout an event can use, and the room it belongs to. */
+interface LayoutChoice {
+  id: string
+  name: string
+  roomId: string
+}
+
+const SALE_TONE: Record<string, 'neutral' | 'good' | 'warn' | 'bad'> = {
+  on_sale: 'good',
+  coming_soon: 'neutral',
+  draft: 'neutral',
+  closed: 'warn',
+  paused: 'warn',
+  postponed: 'warn',
+  cancelled: 'bad',
+}
+
+/** Events: a list, and one page per event for its details, prices and dates. */
 export default function EventsScreen() {
-  const { time_zone: zone } = useDisplaySettings()
+  const [route, go] = useRoute()
+  const eventId = route[0] === 'events' ? route[1] : undefined
   const [events, setEvents] = useState<EventInfo[]>([])
-  const [layouts, setLayouts] = useState<{ id: string; label: string }[]>([])
-  const [name, setName] = useState('')
-  const [layoutId, setLayoutId] = useState('')
-  const [selected, setSelected] = useState<string | null>(null)
-  const [tierName, setTierName] = useState('')
-  const [tierAmount, setTierAmount] = useState('')
-  const [starts, setStarts] = useState('')
-  const [ends, setEnds] = useState('')
+  const [layouts, setLayouts] = useState<LayoutChoice[]>([])
+  const [allRooms, setAllRooms] = useState<{ id: string; name: string }[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
   const fail = (caught: unknown) =>
-    setError(caught instanceof ApiError ? caught.message : 'Something went wrong.')
+    setError(caught instanceof Error ? caught.message : 'Something went wrong.')
 
   const fetchAll = useCallback(async () => {
     const [list, tree] = await Promise.all([
@@ -34,13 +50,15 @@ export default function EventsScreen() {
   }, [])
   const apply = useCallback(({ list, tree }: Awaited<ReturnType<typeof fetchAll>>) => {
     setEvents(list)
+    setLoaded(true)
     if (tree) {
+      setAllRooms(tree.locations.flatMap((l) => l.rooms.map((r) => ({ id: r.id, name: r.name }))))
       setLayouts(
         tree.locations.flatMap((l) =>
           l.rooms.flatMap((r) =>
             r.layouts
               .filter((x) => x.accepted)
-              .map((x) => ({ id: x.id, label: `${r.name} — ${x.name}` })),
+              .map((x) => ({ id: x.id, name: x.name, roomId: r.id })),
           ),
         ),
       )
@@ -51,201 +69,458 @@ export default function EventsScreen() {
     fetchAll().then(apply, fail)
   }, [fetchAll, apply])
 
-  async function attempt(run: () => Promise<unknown>, done: string) {
+  /** Runs a change, shows what happened, then reloads the list. Returns true when it worked. */
+  async function attempt(run: () => Promise<unknown>, done: string): Promise<boolean> {
     setError('')
     setMessage('')
+    let worked = false
     try {
       await run()
       setMessage(done)
+      worked = true
     } catch (caught) {
       fail(caught)
     }
     await fetchAll().then(apply, fail)
+    return worked
   }
 
-  function createEvent(event: FormEvent) {
-    event.preventDefault()
-    void attempt(
-      () => api('POST', '/admin/events', { name, layout: layoutId || layouts[0]?.id }),
-      'Event created.',
-    ).then(() => setName(''))
+  const current = events.find((e) => e.id === eventId)
+
+  if (eventId && !current && loaded) {
+    return (
+      <section>
+        <BackLink onClick={() => go('events')}>Back to events</BackLink>
+        <p role="alert">This event could not be found. It may have been removed.</p>
+      </section>
+    )
   }
-
-  const current = events.find((e) => e.id === selected)
-
-  function addTier(event: FormEvent) {
-    event.preventDefault()
-    if (!current) return
-    void attempt(
-      () =>
-        api('POST', `/admin/events/${current.id}/tiers`, {
-          name: tierName,
-          // Amounts are typed in whole currency units and stored in minor units.
-          amount_minor: Math.round(Number(tierAmount) * 100),
-        }),
-      'Price added.',
+  if (current) {
+    return (
+      <EventPage
+        event={current}
+        onBack={() => go('events')}
+        attempt={attempt}
+        reload={() => void fetchAll().then(apply, fail)}
+        message={message}
+        error={error}
+      />
     )
   }
 
-  function addDate(event: FormEvent) {
-    event.preventDefault()
-    if (!current) return
-    void attempt(
-      () =>
-        api('POST', `/admin/events/${current.id}/occurrences`, {
-          starts_at: new Date(starts).toISOString(),
-          ends_at: new Date(ends).toISOString(),
-        }),
-      'Date added.',
-    )
-  }
+  return (
+    <EventList
+      events={events}
+      layouts={layouts}
+      rooms={allRooms}
+      message={message}
+      error={error}
+      onOpen={(id) => {
+        setMessage('')
+        setError('')
+        go('events', id)
+      }}
+      onDelete={async (item) => {
+        await attempt(() => api('DELETE', `/admin/events/${item.id}`), `Deleted ${item.name}.`)
+      }}
+      onCreate={async (name, layout) => {
+        const created = await api<{ id: string }>('POST', '/admin/events', { name, layout }).catch(
+          (caught: unknown) => {
+            fail(caught)
+            return null
+          },
+        )
+        await fetchAll().then(apply, fail)
+        if (created) go('events', created.id)
+      }}
+    />
+  )
+}
 
-  const act = (o: OccurrenceInfo, verb: string, done: string) =>
-    attempt(() => api('POST', `/admin/occurrences/${o.id}/${verb}`), done)
+function EventList({
+  events,
+  layouts,
+  rooms,
+  message,
+  error,
+  onOpen,
+  onCreate,
+  onDelete,
+}: {
+  events: EventInfo[]
+  layouts: LayoutChoice[]
+  rooms: { id: string; name: string }[]
+  message: string
+  error: string
+  onOpen: (id: string) => void
+  onCreate: (name: string, layout: string | undefined) => Promise<void>
+  onDelete: (event: EventInfo) => Promise<void>
+}) {
+  const [toDelete, setToDelete] = useState<EventInfo | null>(null)
+  const [name, setName] = useState('')
+  const [layoutId, setLayoutId] = useState('')
+  const [roomId, setRoomId] = useState('')
+  // A room is chosen first; only its confirmed layouts are offered. It starts on a room that
+  // has one, so the form is ready to use.
+  const usable = rooms.find((r) => layouts.some((l) => l.roomId === r.id))
+  const room = rooms.some((r) => r.id === roomId) ? roomId : ((usable ?? rooms[0])?.id ?? '')
+  const inRoom = layouts.filter((l) => l.roomId === room)
+  const layout = inRoom.some((l) => l.id === layoutId) ? layoutId : inRoom[0]?.id
+  const [adding, setAdding] = useState(false)
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    void onCreate(name, layout).then(() => setName(''))
+  }
 
   return (
     <section>
-      <h1>Events</h1>
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
+      <PageHeader
+        title="Events"
+        subtitle="Create an event, set its prices and dates, then publish a date to start selling."
+        actions={
+          events.length > 0 && (
+            <button type="button" onClick={() => setAdding(!adding)}>
+              {adding ? 'Close' : 'New event'}
+            </button>
+          )
+        }
+      />
+      <Notices message={message} error={error} />
 
-      <ul aria-label="Events">
-        {events.map((item) => (
-          <li key={item.id}>
-            <button type="button" onClick={() => setSelected(item.id)}>
-              {item.name}
-            </button>{' '}
-            ({item.occurrences.length} {item.occurrences.length === 1 ? 'date' : 'dates'})
-          </li>
-        ))}
-      </ul>
-
-      <form onSubmit={createEvent}>
-        <h2>New event</h2>
-        <label>
-          Event name
-          <input value={name} onChange={(e) => setName(e.target.value)} required />
-        </label>
-        {layouts.length > 1 && (
+      {(adding || events.length === 0) && (
+        <form onSubmit={submit}>
+          <h2>New event</h2>
           <label>
-            Layout
-            <select value={layoutId} onChange={(e) => setLayoutId(e.target.value)}>
-              {layouts.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.label}
+            Event name
+            <input value={name} onChange={(e) => setName(e.target.value)} required />
+          </label>
+          <label>
+            Room
+            <select value={room} onChange={(e) => setRoomId(e.target.value)} required>
+              {rooms.length === 0 && <option value="">No rooms yet</option>}
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
                 </option>
               ))}
             </select>
           </label>
-        )}
-        <button type="submit">Create event</button>
-      </form>
+          <label>
+            Layout
+            <select value={layout ?? ''} onChange={(e) => setLayoutId(e.target.value)} required>
+              {inRoom.length === 0 && <option value="">No confirmed layout</option>}
+              {inRoom.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {inRoom.length === 0 && (
+            <p className="hint">
+              {rooms.length === 0
+                ? 'Add a room and confirm its layout under Rooms first.'
+                : 'Open this room under Rooms, then confirm one of its layouts.'}
+            </p>
+          )}
+          <div className="form-actions">
+            <button type="submit">Create event</button>
+          </div>
+        </form>
+      )}
 
-      {current && (
-        <div aria-label={`Event ${current.name}`}>
-          <h2>{current.name}</h2>
+      {events.length > 0 && (
+        <div className="table-wrap">
+          <table aria-label="Events">
+            <thead>
+              <tr>
+                <th>Event</th>
+                <th>Dates</th>
+                <th>Next</th>
+                <th aria-label="Open" />
+              </tr>
+            </thead>
+            <tbody>
+              {events.map((item) => {
+                const next = [...item.occurrences].sort((a, b) =>
+                  a.starts_at.localeCompare(b.starts_at),
+                )[0]
+                return (
+                  <tr key={item.id}>
+                    <td>
+                      <button type="button" className="link" onClick={() => onOpen(item.id)}>
+                        {item.name}
+                      </button>
+                    </td>
+                    <td>
+                      {item.occurrences.length} {item.occurrences.length === 1 ? 'date' : 'dates'}
+                    </td>
+                    <td>
+                      {next ? (
+                        <Badge tone={SALE_TONE[next.sale_status]}>
+                          {SALE_STATUS_LABEL[next.sale_status]}
+                        </Badge>
+                      ) : (
+                        <small>No dates yet</small>
+                      )}
+                    </td>
+                    <td className="end">
+                      <button
+                        type="button"
+                        aria-label={`Open ${item.name}`}
+                        onClick={() => onOpen(item.id)}
+                      >
+                        Open
+                      </button>{' '}
+                      <button
+                        type="button"
+                        className="danger"
+                        aria-label={`Delete ${item.name}`}
+                        onClick={() => setToDelete(item)}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <PriceTemplates />
+      {toDelete && (
+        <ConfirmDialog
+          title={`Delete ${toDelete.name}?`}
+          onCancel={() => setToDelete(null)}
+          onConfirm={() => {
+            const target = toDelete
+            setToDelete(null)
+            void onDelete(target)
+          }}
+        >
+          <p>
+            The event, its prices and its {toDelete.occurrences.length === 1 ? 'date' : 'dates'}{' '}
+            will be removed. This cannot be undone.
+          </p>
+          <p>An event that already has published dates cannot be deleted; cancel those instead.</p>
+        </ConfirmDialog>
+      )}
+    </section>
+  )
+}
 
-          <h3>Prices</h3>
-          <ul>
-            {current.tiers.map((tier) => (
+function EventPage({
+  event,
+  onBack,
+  attempt,
+  reload,
+  message,
+  error,
+}: {
+  event: EventInfo
+  onBack: () => void
+  attempt: (run: () => Promise<unknown>, done: string) => Promise<boolean>
+  reload: () => void
+  message: string
+  error: string
+}) {
+  const [details, setDetails] = useState({
+    description: event.description,
+    image: event.image_url,
+    mode: event.schedule_mode,
+  })
+  const [tierName, setTierName] = useState('')
+  const [tierAmount, setTierAmount] = useState('')
+  const [editTier, setEditTier] = useState<{ id: string; amount: string } | null>(null)
+  const [tierToDelete, setTierToDelete] = useState<{ id: string; name: string } | null>(null)
+
+  // Amounts are typed in whole currency units and stored in minor units.
+  const minor = (text: string) => Math.round(Number(text) * 100)
+
+  function saveDetails(e: FormEvent) {
+    e.preventDefault()
+    void attempt(
+      () =>
+        api('PATCH', `/admin/events/${event.id}`, {
+          description: details.description,
+          image_url: details.image,
+          schedule_mode: details.mode,
+        }),
+      'Details saved.',
+    )
+  }
+
+  function addTier(e: FormEvent) {
+    e.preventDefault()
+    void attempt(
+      () =>
+        api('POST', `/admin/events/${event.id}/tiers`, {
+          name: tierName,
+          amount_minor: minor(tierAmount),
+        }),
+      'Price added.',
+    ).then((ok) => {
+      if (ok) {
+        setTierName('')
+        setTierAmount('')
+      }
+    })
+  }
+
+  return (
+    <section aria-label={`Event ${event.name}`}>
+      <BackLink onClick={onBack}>Back to events</BackLink>
+      <PageHeader
+        title={event.name}
+        subtitle={`${event.occurrences.length} ${event.occurrences.length === 1 ? 'date' : 'dates'}`}
+      />
+      <Notices message={message} error={error} />
+
+      <Panel title="Prices" hint="New orders use the new price. Tickets already sold keep theirs.">
+        {event.tiers.length === 0 ? (
+          <p className="empty">No prices yet. Add one below.</p>
+        ) : (
+          <ul className="rows">
+            {event.tiers.map((tier) => (
               <li key={tier.id}>
-                {tier.name}: {tier.amount_display}
-              </li>
-            ))}
-          </ul>
-          <form onSubmit={addTier}>
-            <label>
-              Price name
-              <input value={tierName} onChange={(e) => setTierName(e.target.value)} required />
-            </label>
-            <label>
-              Amount
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={tierAmount}
-                onChange={(e) => setTierAmount(e.target.value)}
-                required
-              />
-            </label>
-            <button type="submit">Add price</button>
-          </form>
-
-          <h3>{current.schedule_mode === 'single' ? 'Date and time' : 'Dates and times'}</h3>
-          <ul>
-            {current.occurrences.map((o) => (
-              <li key={o.id}>
-                {formatDateTime(o.starts_at, zone)} — {SALE_STATUS_LABEL[o.sale_status]}
-                {o.status === 'draft' && (
-                  <>
-                    {o.problems?.map((p) => (
-                      <div key={p.code}>
-                        <small>⚠ {p.message}</small>
-                      </div>
-                    ))}
-                    {(o.clashes?.length ?? 0) > 0 && (
-                      <div>
-                        <small>⚠ The room is already used at this time.</small>
-                      </div>
-                    )}
-                    <button type="button" onClick={() => void act(o, 'publish', 'Published.')}>
-                      Publish
+                <div className="row-main">
+                  <strong>{tier.name}</strong>
+                  {editTier?.id !== tier.id && (
+                    <span className="amount">{tier.amount_display}</span>
+                  )}
+                </div>
+                {editTier?.id === tier.id ? (
+                  <div className="actions">
+                    <input
+                      aria-label={`New amount for ${tier.name}`}
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={editTier.amount}
+                      onChange={(e) => setEditTier({ ...editTier, amount: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      disabled={editTier.amount === ''}
+                      onClick={() =>
+                        void attempt(
+                          () =>
+                            api('PATCH', `/admin/tiers/${tier.id}`, {
+                              amount_minor: minor(editTier.amount),
+                            }),
+                          'Price changed.',
+                        ).then((ok) => ok && setEditTier(null))
+                      }
+                    >
+                      Save price
                     </button>
-                  </>
-                )}
-                {o.status === 'published' && (
-                  <>
-                    <button type="button" onClick={() => void act(o, 'pause', 'Sales paused.')}>
-                      Pause sales
+                    <button type="button" className="secondary" onClick={() => setEditTier(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-label={`Change price of ${tier.name}`}
+                      onClick={() =>
+                        setEditTier({ id: tier.id, amount: String(tier.amount_minor / 100) })
+                      }
+                    >
+                      Change
                     </button>
                     <button
                       type="button"
-                      onClick={() => void act(o, 'unpublish', 'Back to draft.')}
+                      className="danger"
+                      aria-label={`Delete price ${tier.name}`}
+                      onClick={() => setTierToDelete(tier)}
                     >
-                      Back to draft
+                      Delete
                     </button>
-                  </>
-                )}
-                {o.status === 'paused' && (
-                  <button type="button" onClick={() => void act(o, 'resume', 'Sales resumed.')}>
-                    Resume sales
-                  </button>
-                )}
-                {o.status && o.status !== 'draft' && (
-                  <ShowingActions
-                    occurrence={o}
-                    onChanged={() => void fetchAll().then(apply, fail)}
-                  />
+                  </div>
                 )}
               </li>
             ))}
           </ul>
-          {(current.schedule_mode === 'multiple' || current.occurrences.length === 0) && (
-            <form onSubmit={addDate}>
-              <label>
-                Starts
-                <input
-                  type="datetime-local"
-                  value={starts}
-                  onChange={(e) => setStarts(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                Ends
-                <input
-                  type="datetime-local"
-                  value={ends}
-                  onChange={(e) => setEnds(e.target.value)}
-                  required
-                />
-              </label>
-              <button type="submit">Add date</button>
-            </form>
-          )}
+        )}
+        <form onSubmit={addTier} className="inline-form">
+          <h3>Add a price</h3>
+          <label>
+            Price name
+            <input value={tierName} onChange={(e) => setTierName(e.target.value)} required />
+          </label>
+          <label>
+            Amount
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={tierAmount}
+              onChange={(e) => setTierAmount(e.target.value)}
+              required
+            />
+          </label>
+          <div className="form-actions">
+            <button type="submit">Add price</button>
+          </div>
+        </form>
+        {tierToDelete && (
+          <ConfirmDialog
+            title={`Delete the price ${tierToDelete.name}?`}
+            onCancel={() => setTierToDelete(null)}
+            onConfirm={() => {
+              const target = tierToDelete
+              setTierToDelete(null)
+              void attempt(() => api('DELETE', `/admin/tiers/${target.id}`), 'Price deleted.')
+            }}
+          >
+            <p>A price that a section or a published date uses cannot be deleted.</p>
+          </ConfirmDialog>
+        )}
+      </Panel>
+
+      {/* The key restarts the panel with what the server saved after each change. */}
+      <SectionPrices key={JSON.stringify(event.section_prices)} event={event} attempt={attempt} />
+
+      <DatesPanel event={event} attempt={attempt} reload={reload} />
+
+      <form onSubmit={saveDetails}>
+        <h2>Details</h2>
+        <label className="wide">
+          Description
+          <textarea
+            value={details.description}
+            onChange={(e) => setDetails({ ...details, description: e.target.value })}
+          />
+        </label>
+        <label>
+          Picture address
+          <input
+            type="url"
+            placeholder="https://…"
+            value={details.image}
+            onChange={(e) => setDetails({ ...details, image: e.target.value })}
+          />
+        </label>
+        <label>
+          Dates
+          <select
+            value={details.mode}
+            onChange={(e) =>
+              setDetails({ ...details, mode: e.target.value as 'single' | 'multiple' })
+            }
+          >
+            <option value="single">One date</option>
+            <option value="multiple">Many dates</option>
+          </select>
+        </label>
+        <div className="form-actions">
+          <button type="submit">Save details</button>
         </div>
-      )}
+      </form>
     </section>
   )
 }

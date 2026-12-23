@@ -17,7 +17,7 @@ from django.db.models import Q
 
 from venue_ticketing.accounts.models import User
 from venue_ticketing.catalog.models import Occurrence, OccurrenceSeat
-from venue_ticketing.catalog.services import db_now, sale_status
+from venue_ticketing.catalog.services import db_now, price_options, sale_status
 from venue_ticketing.core.models import TenantSettings
 from venue_ticketing.events.services import emit
 from venue_ticketing.tickets.services import issue_ticket
@@ -109,12 +109,38 @@ class Quote:
     total_minor: int = 0
 
 
-def quote(occurrence: Occurrence, seat_keys: list[str]) -> Quote:
+def _priced(
+    row: OccurrenceSeat, chosen: UUID | None, options: dict[Any, list[dict[str, Any]]]
+) -> tuple[UUID | None, str, int]:
+    """Work out the price option and price for one seat.
+
+    Args:
+        row: The seat as it stands for this showing.
+        chosen: The price option the buyer picked for it, or None for the section's default.
+        options: The showing's price options by section, from ``price_options``.
+
+    Returns:
+        The chosen option's ID (None for the default), its name and its price in minor units.
+    """
+    if chosen is None:
+        return None, row.tier.name, row.price_minor
+    for option in options.get(row.seat.section_id, []):
+        if option["tier_id"] == chosen:
+            return chosen, option["name"], option["price_minor"]
+    raise BookingError(
+        "price_invalid", "That price is not offered for this seat.", [row.seat.seat_key]
+    )
+
+
+def quote(
+    occurrence: Occurrence, seat_keys: list[str], tiers: dict[str, UUID] | None = None
+) -> Quote:
     """The price of these seats, using the same prices a hold would lock.
 
     Args:
         occurrence: The showing (occurrence) concerned.
         seat_keys: Keys of the seats concerned (for example "A1").
+        tiers: Optional map of seat key to the price option chosen for it.
 
     Returns:
         A quote with each seat's price and the total.
@@ -124,17 +150,16 @@ def quote(occurrence: Occurrence, seat_keys: list[str]) -> Quote:
     rows = OccurrenceSeat.objects.filter(
         occurrence=occurrence, seat__seat_key__in=seat_keys
     ).select_related("seat", "tier")
+    options = price_options(occurrence)
     found = {row.seat.seat_key: row for row in rows}
     missing = [key for key in seat_keys if key not in found]
     if missing:
         raise BookingError("seat_unavailable", "Some seats do not exist.", missing, 409)
     result = Quote()
     for key in seat_keys:
-        row = found[key]
-        result.items.append(
-            {"seat_key": key, "tier": row.tier.name, "price_minor": row.price_minor}
-        )
-        result.total_minor += row.price_minor
+        _, name, price = _priced(found[key], (tiers or {}).get(key), options)
+        result.items.append({"seat_key": key, "tier": name, "price_minor": price})
+        result.total_minor += price
     return result
 
 
@@ -162,6 +187,7 @@ def create_hold(
     now: datetime | None = None,
     *,
     staff: bool = False,
+    tiers: dict[str, UUID] | None = None,
 ) -> Hold:
     """Hold seats for a guest: all or nothing, and a new hold replaces the guest's old one.
 
@@ -174,6 +200,8 @@ def create_hold(
         seat_keys: Keys of the seats concerned (for example "A1").
         now: Current time; passed in by tests, otherwise read from the database clock.
         staff: True for a desk or phone sale, which uses the staff limits and opening time.
+        tiers: Optional map of seat key to the price option chosen for it; seats not listed use
+            the section's default.
 
     Returns:
         The new active hold.
@@ -200,7 +228,7 @@ def create_hold(
         wanted |= Q(hold_id=old.pk)
     locked = list(
         OccurrenceSeat.objects.select_for_update(of=("self",))
-        .select_related("seat")
+        .select_related("seat", "tier")
         .filter(wanted)
         .order_by("id")
     )
@@ -230,15 +258,20 @@ def create_hold(
     hold = Hold.objects.create(
         guest_id=guest_id, occurrence=occurrence, status=Hold.ACTIVE, expires_at=expires
     )
+    options = price_options(occurrence)
     items = []
     for key in seat_keys:
         row = by_key[key]
+        # Prices are worked out before the seat is marked held, so a bad choice changes nothing.
+        tier_id, _, price = _priced(row, (tiers or {}).get(key), options)
         row.status = OccurrenceSeat.HELD
         row.hold_id = hold.pk
         row.held_until = expires
         row.save(update_fields=["status", "hold_id", "held_until", "updated_at"])
         items.append(
-            HoldItem(hold=hold, occurrence_seat=row, seat_key=key, price_minor=row.price_minor)
+            HoldItem(
+                hold=hold, occurrence_seat=row, seat_key=key, price_minor=price, tier_id=tier_id
+            )
         )
     HoldItem.objects.bulk_create(items)
     return hold
@@ -342,7 +375,7 @@ def create_order(
     if sale_status(hold.occurrence, now, staff is not None) != "on_sale":
         raise BookingError("event_not_on_sale", "This date is not on sale.", status=409)
 
-    hold_items = list(hold.items.select_related("occurrence_seat__seat"))
+    hold_items = list(hold.items.select_related("occurrence_seat__seat", "tier"))
     rows = {
         row.pk: row
         for row in OccurrenceSeat.objects.select_for_update(of=("self",))
@@ -400,7 +433,7 @@ def create_order(
                 order=order,
                 occurrence_seat=rows[item.occurrence_seat_id],
                 seat_key=item.seat_key,
-                tier_name=rows[item.occurrence_seat_id].tier.name,
+                tier_name=(item.tier or rows[item.occurrence_seat_id].tier).name,
                 price_minor=item.price_minor,
             )
             for item in hold_items

@@ -1,7 +1,7 @@
 """Reports: days in tenant time, the nightly summary, the daily email and exports."""
 
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from unittest import mock
 
@@ -264,7 +264,7 @@ def test_signed_out_users_see_nothing() -> None:
 def enable_email(hour: int = 8, to: str = "boss@example.com, bad address,Boss@example.com") -> None:
     tenant = TenantSettings.load()
     tenant.daily_report_enabled = True
-    tenant.daily_report_hour = hour
+    tenant.daily_report_time = time(hour, 0)
     tenant.daily_report_recipients = to
     tenant.save()
 
@@ -420,12 +420,24 @@ def test_the_background_jobs_run() -> None:
     assert tasks.build_export(str(job.pk)) == {"id": str(job.pk), "status": "ready"}
 
 
-def test_the_send_hour_must_be_a_real_hour() -> None:
+def test_the_send_time_must_be_a_real_time_of_day() -> None:
     from venue_ticketing.tenant_setup import services as setup
     from venue_ticketing.tenant_setup.services import SetupError
 
     owner = make_user("owner")
-    setup.update_settings(owner, {"daily_report_hour": "7"})
-    assert TenantSettings.load().daily_report_hour == 7
-    with pytest.raises(SetupError):
-        setup.update_settings(owner, {"daily_report_hour": "30"})
+    setup.update_settings(owner, {"daily_report_time": "07:30"})
+    assert TenantSettings.load().daily_report_time == time(7, 30)
+    for bad in ("25:00", "7", "soon", ""):
+        with pytest.raises(SetupError, match="enter a time"):
+            setup.update_settings(owner, {"daily_report_time": bad})
+
+
+def test_the_daily_email_waits_for_the_minute_not_just_the_hour() -> None:
+    enable_email()
+    tenant = TenantSettings.load()
+    tenant.daily_report_time = time(8, 45)
+    tenant.save()
+    mail.outbox.clear()
+    # 08:30 in Colombo is before 08:45, so nothing goes yet.
+    assert emails.send_daily(datetime(2030, 3, 2, 3, 0, tzinfo=UTC)) is False
+    assert emails.send_daily(datetime(2030, 3, 2, 3, 30, tzinfo=UTC)) is True

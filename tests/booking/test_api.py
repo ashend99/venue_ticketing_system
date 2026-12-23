@@ -258,14 +258,17 @@ def test_ticket_files_need_a_paid_order_and_access() -> None:
     assert len(mail.outbox) == 1
 
 
-def test_find_my_tickets_gives_the_same_reply_and_a_one_time_link() -> None:
+def test_find_my_tickets_says_whether_the_email_was_found_and_sends_a_one_time_link() -> None:
     order, _ = paid_order()
     mail.outbox.clear()
     client = api()
     url = "/api/v1/my-tickets/email-link"
     known = client.post(url, {"email": "buyer@example.com"}, format="json")
     unknown = client.post(url, {"email": "nobody@example.com"}, format="json")
-    assert known.json() == unknown.json() == {"status": "ok"}
+    assert known.json()["status"] == "sent"
+    assert "buyer@example.com" in known.json()["detail"]
+    assert unknown.json()["status"] == "not_found"
+    assert "nobody@example.com" in unknown.json()["detail"]
     assert len(mail.outbox) == 1
     token = mail.outbox[0].body.split("token=")[1].split()[0]
     opened = client.get(f"/api/v1/my-tickets?token={token}")
@@ -292,13 +295,19 @@ def test_find_my_tickets_can_be_switched_off_and_is_limited_per_email() -> None:
     settings.find_my_tickets_enabled = False
     settings.save()
     url = "/api/v1/my-tickets/email-link"
-    api().post(url, {"email": "buyer@example.com"}, format="json")
+    off = api().post(url, {"email": "buyer@example.com"}, format="json")
+    assert off.json()["status"] == "disabled"
     assert not mail.outbox
     settings.find_my_tickets_enabled = True
     settings.save()
-    for _ in range(5):
-        api().post(url, {"email": "buyer@example.com"}, format="json")
+    answers = [
+        api().post(url, {"email": "buyer@example.com"}, format="json").json()["status"]
+        for _ in range(4)
+    ]
+    assert answers == ["sent", "sent", "sent", "too_many"]
     assert len(mail.outbox) == 3
+    # The fifth request in a minute from one address is stopped by the per-address limit.
+    assert api().post(url, {"email": "other@example.com"}, format="json").status_code == 429
 
 
 def test_a_tampered_ticket_list_session_is_ignored() -> None:

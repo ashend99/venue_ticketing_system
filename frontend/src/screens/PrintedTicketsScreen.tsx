@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { api, ApiError } from '../api'
 import { formatDateTime } from '../format'
 import type { OrderRow, PrintData } from '../types'
+import { BackLink } from '../ui'
 import { useDisplaySettings } from '../useDisplaySettings'
 
 /** Page sizes the tenant can choose; the roll is a narrow till-roll strip. */
@@ -38,19 +39,19 @@ export function PrintView({ orderId, onBack }: { orderId: string; onBack: () => 
     <section>
       <style>{`@media print { @page { size: ${PAGE[data.paper_size]}; margin: 6mm } }`}</style>
       <div className="no-print">
-        <button type="button" onClick={onBack}>
-          Back
-        </button>
+        <BackLink onClick={onBack}>Back</BackLink>
         <h1>Print tickets for order {data.reference}</h1>
         {data.reprint && <p role="status">Reprint: these tickets were printed before.</p>}
         {data.reissued && <p role="status">New codes: the old paper no longer works.</p>}
         {error && <p role="alert">{error}</p>}
-        <button type="button" onClick={() => window.print()}>
-          Print
-        </button>
-        <button type="button" onClick={() => void load(true)}>
-          New codes (lost or damaged paper)
-        </button>
+        <div className="actions">
+          <button type="button" onClick={() => window.print()}>
+            Print
+          </button>
+          <button type="button" className="secondary" onClick={() => void load(true)}>
+            New codes (lost or damaged paper)
+          </button>
+        </div>
       </div>
       <div className={`print-sheet print-${data.paper_size}`}>
         {data.tickets.map((ticket) => (

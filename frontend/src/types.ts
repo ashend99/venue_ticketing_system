@@ -83,6 +83,8 @@ export interface SetupState {
   items: SetupItem[]
   settings: Record<string, string | boolean | number | CancellationWindow[]>
   options?: { time_zones: string[]; currencies: { code: string; symbol: string }[] }
+  /** Every saved version of the terms, newest first. */
+  terms_history?: { version: string; text: string; saved_at: string }[]
 }
 
 export interface LayoutSummary {
@@ -94,12 +96,15 @@ export interface LayoutSummary {
   accepted: boolean
   locked: boolean
   copied_from: string | null
+  /** Seats the layout actually sells (the rest are left out). */
+  used_seat_count?: number
 }
 
 export interface RoomNode {
   id: string
   name: string
   gap_minutes: number
+  model?: string
   layouts: LayoutSummary[]
 }
 
@@ -113,6 +118,39 @@ export interface LocationNode {
 export interface VenueTree {
   levels: { show_locations: boolean; show_rooms: boolean; show_layouts: boolean }
   locations: LocationNode[]
+  /** The 3D models that can be chosen. */
+  models?: { key: string; name: string; folder: string }[]
+}
+
+/** What the 3D viewer needs to show a registered room model. */
+export interface ModelInfo {
+  /** Where the browser downloads the model from. */
+  url: string
+  view: {
+    /** The point a seated buyer looks at (the middle of the screen or stage). */
+    focus: [number, number, number]
+    /** How far above the seat position the buyer's eyes are. */
+    eyeHeight: number
+    /** The starting view from above: where to look, the angles and the distance. */
+    overview: {
+      target: [number, number, number]
+      alpha: number
+      beta: number
+      radius: number
+      minRadius: number
+      maxRadius: number
+    }
+  }
+}
+
+/** A registered model as the Models page lists it. */
+export interface RegisteredModel {
+  id: string
+  name: string
+  folder: string
+  /** Null when the model's files can no longer be read. */
+  seat_count: number | null
+  room_count: number
 }
 
 export interface Tier {
@@ -144,7 +182,7 @@ export interface EventInfo {
   schedule_mode: 'single' | 'multiple'
   default_layout_id: string | null
   tiers: Tier[]
-  section_prices: Record<string, string>
+  section_prices: Record<string, string[]>
   occurrences: OccurrenceInfo[]
 }
 
@@ -155,6 +193,8 @@ export interface DisplaySettings {
   terms_text?: string
   site_cancellation_enabled?: boolean
   site_cancellation_rules?: CancellationWindow[]
+  /** False until the organisation goes live. */
+  live?: boolean
 }
 
 export interface LayoutSeat {
@@ -162,11 +202,17 @@ export interface LayoutSeat {
   section: string
   row: string
   number: string
+  /** The seat's place in the layout's 3D model, when it has one. */
+  x?: number | null
+  y?: number | null
+  z?: number | null
 }
 
 export interface PublicLayout {
   id: string
   name: string
+  /** The room's 3D model. Null when there is none. */
+  model?: ModelInfo | null
   sections: { key: string; name: string }[]
   seats: LayoutSeat[]
 }
@@ -182,7 +228,7 @@ export interface HoldInfo {
   occurrence_id: string
   expires_at: string
   seconds_left: number
-  items: { seat_key: string; price_minor: number; price_display: string }[]
+  items: { seat_key: string; tier?: string; price_minor: number; price_display: string }[]
   total_minor: number
   total_display: string
 }
@@ -448,4 +494,17 @@ export interface CentralRelease {
 export interface CentralFeed {
   events: { id: string; tenant: string; type: string; occurred_at: string }[]
   alerts: { id: string; tenant: string; state: string; previous_state: string; at: string }[]
+}
+
+/** A seat as the room and layout pages show it. */
+export interface PreviewSeat extends LayoutSeat {
+  used?: boolean
+  out_of_service?: boolean
+}
+
+/** The sections and seats of a room model or a layout. */
+export interface SeatSet {
+  model?: ModelInfo | null
+  sections: { key: string; name: string }[]
+  seats: PreviewSeat[]
 }

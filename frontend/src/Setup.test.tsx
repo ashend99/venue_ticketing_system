@@ -37,7 +37,7 @@ const state = (settings: Record<string, unknown> = {}) => ({
     staff_hold_max_seats: 50,
     entry_opens_minutes: 120,
     daily_report_enabled: false,
-    daily_report_hour: 8,
+    daily_report_time: '08:00:00',
     daily_report_recipients: '',
     ticket_paper_size: 'a4',
     site_cancellation_enabled: false,
@@ -115,11 +115,11 @@ describe('setup form', () => {
     render(<App />)
     await openSetup()
     fireEvent.click(screen.getByLabelText('Send the daily report'))
-    fireEvent.change(screen.getByLabelText('Send after this hour (0 to 23)'), {
-      target: { value: '7' },
+    fireEvent.change(screen.getByLabelText('Send after this time'), {
+      target: { value: '07:30' },
     })
     fireEvent.change(screen.getByLabelText('Send the daily report to'), {
-      target: { value: 'a@example.com\nb@example.com' },
+      target: { value: 'a@example.com, b@example.com' },
     })
     fireEvent.change(screen.getByLabelText('Minutes staff can hold seats'), {
       target: { value: '20' },
@@ -135,8 +135,8 @@ describe('setup form', () => {
     await screen.findByRole('status')
     expect(calls.find((c) => c.key === 'PATCH /admin/setup')?.body).toMatchObject({
       daily_report_enabled: true,
-      daily_report_hour: '7',
-      daily_report_recipients: 'a@example.com\nb@example.com',
+      daily_report_time: '07:30',
+      daily_report_recipients: 'a@example.com, b@example.com',
       staff_hold_minutes: '20',
       staff_hold_max_seats: '30',
       entry_opens_minutes: '60',
@@ -209,5 +209,33 @@ describe('setup form', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Setup' }))
     expect(await screen.findByRole('alert')).toBeInTheDocument()
+  })
+})
+
+describe('setup screen details', () => {
+  it('shows no bullets on the checklist, a time box, and every saved terms version', async () => {
+    mockApi({
+      ...base,
+      'GET /admin/setup': () => ({
+        json: {
+          ...state({ daily_report_recipients: 'a@example.com\nb@example.com' }),
+          terms_history: [
+            { version: '2', text: 'Newer words.', saved_at: '2030-01-02T10:00:00Z' },
+            { version: '1', text: 'Older words.', saved_at: '2030-01-01T10:00:00Z' },
+          ],
+        },
+      }),
+    })
+    render(<App />)
+    await openSetup()
+    expect(screen.getByRole('list', { name: 'Setup checklist' })).toHaveClass('checklist')
+    expect(screen.getByLabelText('Send after this time')).toHaveValue('08:00')
+    // Saved one per line, but shown as a comma separated list.
+    expect(screen.getByLabelText('Send the daily report to')).toHaveValue(
+      'a@example.com, b@example.com',
+    )
+    const versions = within(screen.getByRole('list', { name: 'Terms versions' }))
+    expect(versions.getByText('Newer words.')).toBeInTheDocument()
+    expect(versions.getByText('Older words.')).toBeInTheDocument()
   })
 })

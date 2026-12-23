@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Notices } from '../ui'
 import type { FormEvent } from 'react'
 
 import { api, ApiError } from '../api'
+import { formatDateTime } from '../format'
+import { useDisplaySettings } from '../useDisplaySettings'
 import type { CancellationWindow, SetupState } from '../types'
 
 /** Everything the form edits, in the types the server wants (numbers stay numbers). */
@@ -19,7 +22,7 @@ interface Form {
   staff_hold_max_seats: string
   entry_opens_minutes: string
   daily_report_enabled: boolean
-  daily_report_hour: string
+  daily_report_time: string
   daily_report_recipients: string
   ticket_paper_size: string
 }
@@ -43,14 +46,20 @@ function toForm(settings: SetupState['settings']): Form {
     staff_hold_max_seats: text(settings.staff_hold_max_seats, '50'),
     entry_opens_minutes: text(settings.entry_opens_minutes, '120'),
     daily_report_enabled: settings.daily_report_enabled === true,
-    daily_report_hour: text(settings.daily_report_hour, '8'),
-    daily_report_recipients: text(settings.daily_report_recipients),
+    // The server sends 08:00:00; the time box wants 08:00.
+    daily_report_time: text(settings.daily_report_time, '08:00').slice(0, 5),
+    // Stored one per line, shown and typed as a comma separated list.
+    daily_report_recipients: text(settings.daily_report_recipients)
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .join(', '),
     ticket_paper_size: text(settings.ticket_paper_size, 'a4'),
   }
 }
 
 /** The setup checklist, the organisation settings and the go-live button. */
 export default function SetupScreen() {
+  const { time_zone: zone } = useDisplaySettings()
   const [state, setState] = useState<SetupState | null>(null)
   const [form, setForm] = useState<Form | null>(null)
   const [message, setMessage] = useState('')
@@ -133,10 +142,9 @@ export default function SetupScreen() {
   return (
     <section>
       <h1>Setup</h1>
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
+      <Notices message={message} error={error} />
       <p>{state.live ? 'You are live.' : 'Until you go live, the website shows "coming soon".'}</p>
-      <ul aria-label="Setup checklist">
+      <ul aria-label="Setup checklist" className="checklist">
         {state.items.map((item) => (
           <li key={item.key}>
             <strong>{item.done ? '✓' : '○'}</strong> {item.label}
@@ -210,6 +218,22 @@ export default function SetupScreen() {
           Terms and refund conditions
           <textarea value={form.terms_text} onChange={(e) => set('terms_text', e.target.value)} />
         </label>
+        {state.terms_history && state.terms_history.length > 0 && (
+          <details>
+            <summary>
+              Earlier versions of the terms ({state.terms_history.length} saved, buyers' orders keep
+              the version they accepted)
+            </summary>
+            <ul aria-label="Terms versions">
+              {state.terms_history.map((t) => (
+                <li key={t.version}>
+                  <strong>Version {t.version}</strong>, saved {formatDateTime(t.saved_at, zone)}
+                  <pre className="terms">{t.text || '(empty)'}</pre>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <label>
           <input
             type="checkbox"
@@ -291,7 +315,7 @@ export default function SetupScreen() {
 
         <h2>Daily report email</h2>
         <p>
-          Each day, after the hour below in your time zone, an email with the previous day’s sales,
+          Each day, after the time below in your time zone, an email with the previous day’s sales,
           refunds and how full the next showings are goes to the addresses you list.
         </p>
         <label>
@@ -302,15 +326,25 @@ export default function SetupScreen() {
           />
           Send the daily report
         </label>
-        {numberField('daily_report_hour', 'Send after this hour (0 to 23)', 0, 23)}
+        <label>
+          Send after this time
+          <input
+            type="time"
+            required
+            value={form.daily_report_time}
+            onChange={(e) => set('daily_report_time', e.target.value)}
+          />
+        </label>
         <label>
           Send the daily report to
-          <textarea
-            placeholder="one email address per line"
+          <input
+            type="text"
+            placeholder="owner@example.com, manager@example.com"
             value={form.daily_report_recipients}
             onChange={(e) => set('daily_report_recipients', e.target.value)}
           />
         </label>
+        <small>Separate addresses with commas.</small>
         <button type="submit">Save</button>
       </form>
 

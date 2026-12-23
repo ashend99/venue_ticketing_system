@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import { Notices } from '../ui'
 import { api, ApiError } from '../api'
 import { approvalFor } from '../approvals'
 import { useAuth } from '../AuthContext'
@@ -112,7 +113,7 @@ export default function ReservationsScreen() {
   return (
     <section>
       <h1>Reservations</h1>
-      {message && <p role="status">{message}</p>}
+      <Notices message={message} />
       {error && <p role="alert">{error}</p>}
       <table>
         <thead>

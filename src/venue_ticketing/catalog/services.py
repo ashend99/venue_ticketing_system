@@ -1,14 +1,14 @@
 """Rules for events, prices and occurrences."""
 
 import hashlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Q
+from django.db.models import ProtectedError, Q
 from django.utils import timezone
 
 from venue_ticketing.accounts.models import User
@@ -147,29 +147,71 @@ def add_tier(
 
 @transaction.atomic
 def assign_sections(
-    user: User | None, event: Event, layout: Layout, assignments: dict[str, PriceTier]
+    user: User | None,
+    event: Event,
+    layout: Layout,
+    assignments: dict[str, PriceTier | Sequence[PriceTier]],
 ) -> None:
-    """Choose a price tier for sections of a layout. Keys are section keys.
+    """Choose the price options each section of a layout offers. Keys are section keys.
+
+    A section may offer several options (for example Adult and Child). The first one listed is the
+    default. The list given replaces what the section offered before.
 
     Args:
         user: The staff user making the change (recorded in the audit log); None for system
             work.
         event: The event concerned.
-        layout: The seat layout to use, or None for the event's default.
-        assignments: Map of section key to the tier that section uses; every tier must belong to
-            the event.
+        layout: The seat layout concerned.
+        assignments: Map of section key to one tier, or to a list of tiers; every tier must belong
+            to the event.
     """
     sections = {s.key: s for s in layout.sections.all()}
-    for key, tier in assignments.items():
+    chosen: dict[str, list[PriceTier]] = {}
+    for key, value in assignments.items():
+        tiers = [value] if isinstance(value, PriceTier) else list(value)
         if key not in sections:
             raise CatalogError(f"Unknown section {key}.")
-        if tier.event_id != event.pk:
+        if not tiers:
+            raise CatalogError("A section needs at least one price.")
+        if any(tier.event_id != event.pk for tier in tiers):
             raise CatalogError("A section can only use the event's own prices.")
-    for key, tier in assignments.items():
-        SectionTier.objects.update_or_create(
-            event=event, section=sections[key], defaults={"tier": tier}
+        chosen[key] = tiers
+    with transaction.atomic():
+        for key, tiers in chosen.items():
+            section = sections[key]
+            SectionTier.objects.filter(event=event, section=section).exclude(
+                tier__in=tiers
+            ).delete()
+            for order, tier in enumerate(tiers):
+                SectionTier.objects.update_or_create(
+                    event=event, section=section, tier=tier, defaults={"sort_order": order}
+                )
+        record(user, "event.prices_assigned", f"Assigned prices on {event.name}", event)
+
+
+def price_options(occurrence: Occurrence) -> dict[Any, list[dict[str, Any]]]:
+    """The price options each section offers for a showing, default first.
+
+    A showing's own price changes (for example a cheaper morning) are included.
+
+    Args:
+        occurrence: The showing (occurrence) concerned.
+
+    Returns:
+        A map of section ID to a list of options, each with tier_id, name and price_minor.
+    """
+    overrides = {o.tier_id: o.amount_minor for o in occurrence.price_overrides.all()}
+    result: dict[Any, list[dict[str, Any]]] = {}
+    rows = SectionTier.objects.filter(event=occurrence.event).select_related("tier")
+    for row in rows.order_by("sort_order", "created_at"):
+        result.setdefault(row.section_id, []).append(
+            {
+                "tier_id": row.tier_id,
+                "name": row.tier.name,
+                "price_minor": overrides.get(row.tier_id, row.tier.amount_minor),
+            }
         )
-    record(user, "event.prices_assigned", f"Assigned prices on {event.name}", event)
+    return result
 
 
 @transaction.atomic
@@ -263,6 +305,13 @@ def create_occurrence(
         raise CatalogError("Choose a layout for this date and time.")
     if ends_at <= starts_at:
         raise CatalogError("A showing must end after it starts.")
+    if (
+        public_sales_open_at is None
+        and event.sales_open_days_before is None
+        and starts_at <= timezone.now()
+    ):
+        # Sales would open "now", which is not before the start, so say what is really wrong.
+        raise CatalogError("The start must be in the future.")
     default_open, default_close = _default_sales_times(event, starts_at)
     opens = public_sales_open_at or default_open
     close = sales_close_at or default_close
@@ -341,17 +390,23 @@ def publish_problems(occurrence: Occurrence, now: datetime | None = None) -> lis
         problems.append(Problem("past", "The start must be in the future."))
     layout = occurrence.layout
     if layout.accepted_at is None:
-        problems.append(Problem("layout_not_accepted", "The layout has not been accepted yet."))
-    in_service = layout.seats.filter(service_status=Seat.IN_SERVICE)
+        problems.append(Problem("layout_not_accepted", "The layout has not been confirmed yet."))
+    in_service = layout.seats.filter(service_status=Seat.IN_SERVICE, excluded=False)
     if not in_service.exists():
         problems.append(Problem("no_seats", "The layout has no seats in service."))
     else:
         priced = SectionTier.objects.filter(event=occurrence.event).values("section_id")
-        unpriced = in_service.exclude(section_id__in=priced).values("section__name").distinct()
+        # order_by() clears the default seat ordering, which would stop distinct() from merging.
+        unpriced = (
+            in_service.exclude(section_id__in=priced).order_by().values("section__name").distinct()
+        )
         names = sorted(row["section__name"] for row in unpriced)
         if names:
             problems.append(
-                Problem("unpriced_sections", f"No price is set for: {', '.join(names)}.")
+                Problem(
+                    "unpriced_sections",
+                    f"No price is set for: {', '.join(names)}. Choose one under Price by section.",
+                )
             )
     try:
         check_sales_times(
@@ -406,10 +461,10 @@ def publish_occurrence(
     except IntegrityError as error:
         raise CatalogError("The room is already in use at that time.") from error
 
-    tiers = {
-        st.section_id: st.tier
-        for st in SectionTier.objects.filter(event=occurrence.event).select_related("tier")
-    }
+    tiers: dict[Any, PriceTier] = {}
+    for st in SectionTier.objects.filter(event=occurrence.event).select_related("tier"):
+        # The first option of each section (lowest sort_order) is its default price.
+        tiers.setdefault(st.section_id, st.tier)
     overrides = {o.tier_id: o.amount_minor for o in occurrence.price_overrides.all()}
     # Seats reserved while this was a draft are created already reserved, in this transaction.
     kept = {
@@ -428,7 +483,7 @@ def publish_occurrence(
                 status=OccurrenceSeat.RESERVED if seat.pk in kept else OccurrenceSeat.AVAILABLE,
                 reservation_id=kept.get(seat.pk),
             )
-            for seat in occurrence.layout.seats.all()
+            for seat in occurrence.layout.seats.filter(excluded=False)
         ]
     )
     record(user, "occurrence.published", f"Published {occurrence}", occurrence)
@@ -639,6 +694,26 @@ def change_tier_price(user: User | None, tier: PriceTier, amount_minor: int) -> 
     return tier
 
 
+def delete_tier(user: User | None, tier: PriceTier) -> None:
+    """Delete a price: a template, or an event price that nothing is using.
+
+    Args:
+        user: The staff user making the change (recorded in the audit log); None for system
+            work.
+        tier: The price tier concerned.
+    """
+    if tier.section_tiers.exists():
+        raise CatalogError("A section uses this price. Remove it under Price by section first.")
+    name = tier.name
+    owner = tier.event
+    try:
+        with transaction.atomic():
+            tier.delete()
+    except ProtectedError as error:
+        raise CatalogError("A published date uses this price, so it cannot be deleted.") from error
+    record(user, "tier.deleted", f"Deleted price {name}", owner)
+
+
 def delete_occurrence(occurrence: Occurrence, user: User | None = None) -> None:
     """Drafts can be deleted. Anything published must be unpublished or cancelled first.
 
@@ -652,6 +727,31 @@ def delete_occurrence(occurrence: Occurrence, user: User | None = None) -> None:
     with transaction.atomic():
         record(user, "occurrence.deleted", f"Deleted {occurrence}", occurrence)
         occurrence.delete()
+
+
+@transaction.atomic
+def delete_event(event: Event, user: User | None = None) -> None:
+    """Delete an event with its prices and draft dates.
+
+    Once any date has been published, paused, postponed or cancelled the event has a history
+    (orders, tickets, reports), so it is kept; cancel its dates instead.
+
+    Args:
+        event: The event concerned.
+        user: The staff user making the change (recorded in the audit log); None for system
+            work.
+
+    Raises:
+        CatalogError: When a date has gone beyond draft.
+    """
+    if event.occurrences.exclude(status=Occurrence.DRAFT).exists():
+        raise CatalogError(
+            "This event has dates that were published, so it cannot be deleted. "
+            "Cancel its dates instead."
+        )
+    record(user, "event.deleted", f"Deleted event {event.name}", event)
+    event.occurrences.all().delete()
+    event.delete()
 
 
 # ---- bulk scheduling --------------------------------------------------------------------------

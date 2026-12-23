@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
-import { api, ApiError } from './api'
+import { api, ApiError, onSessionEnded } from './api'
 import type { Mode, User } from './types'
 
 interface AuthState {
@@ -9,6 +9,8 @@ interface AuthState {
   user: User | null | undefined
   setUser: (user: User | null) => void
   signOut: () => Promise<void>
+  /** Set when the server ended the session while the person was working. */
+  sessionEnded: boolean
   /** The signed-in user's mode for an action. Anything unknown counts as not allowed. */
   modeFor: (action: string) => Mode
 }
@@ -17,6 +19,17 @@ const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null | undefined>(undefined)
+  const [sessionEnded, setSessionEnded] = useState(false)
+
+  // If the session runs out while someone is working, go back to sign-in with an explanation.
+  useEffect(
+    () =>
+      onSessionEnded(() => {
+        setSessionEnded(true)
+        setUser(null)
+      }),
+    [],
+  )
 
   useEffect(() => {
     api<User>('GET', '/auth/me')
@@ -30,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await api('POST', '/auth/logout')
+    setSessionEnded(false)
     setUser(null)
   }, [])
 
@@ -38,9 +52,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       setUser,
       signOut,
+      sessionEnded,
       modeFor: (action) => user?.permissions[action] ?? 'not_allowed',
     }),
-    [user, signOut],
+    [user, signOut, sessionEnded],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

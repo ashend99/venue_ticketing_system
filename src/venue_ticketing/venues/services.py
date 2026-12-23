@@ -9,7 +9,8 @@ from django.utils import timezone
 from venue_ticketing.accounts.models import User
 from venue_ticketing.audit.services import record
 
-from .models import Layout, Location, Room, Seat, Section
+from . import model_files
+from .models import Layout, Location, Room, RoomModel, Seat, Section
 
 # Published and paused occurrences both hold the layout in place.
 LOCKING_STATUSES = ("published", "paused")
@@ -30,6 +31,139 @@ def is_locked(layout: Layout) -> bool:
         True when a published showing uses the layout.
     """
     return layout.occurrences.filter(status__in=LOCKING_STATUSES).exists()
+
+
+def _model_name(name: str, ignore: RoomModel | None = None) -> str:
+    """Check a model name is given and not already used.
+
+    Args:
+        name: The name typed.
+        ignore: The model being renamed, which may keep its own name.
+
+    Returns:
+        The trimmed name.
+    """
+    name = name.strip()
+    if not name:
+        raise VenueError("Give the model a name.")
+    others = RoomModel.objects.filter(name__iexact=name)
+    if ignore:
+        others = others.exclude(pk=ignore.pk)
+    if others.exists():
+        raise VenueError("That model name is already used.")
+    return name
+
+
+@transaction.atomic
+def register_model(name: str, folder: str, user: User | None = None) -> RoomModel:
+    """Register a model folder under a name, so rooms can use it.
+
+    Args:
+        name: What people will see.
+        folder: The folder in the model directory.
+        user: The staff user making the change (recorded in the audit log).
+
+    Returns:
+        The registered model.
+
+    Raises:
+        VenueError: When the name is taken, or the folder is registered or unusable.
+    """
+    name = _model_name(name)
+    if RoomModel.objects.filter(folder=folder).exists():
+        raise VenueError("That folder is already registered.")
+    try:
+        model_files.read_folder(folder)
+    except model_files.ModelFileError as error:
+        raise VenueError(str(error)) from error
+    model = RoomModel.objects.create(name=name, folder=folder)
+    record(user, "model.registered", f"Registered model {name}", model)
+    return model
+
+
+@transaction.atomic
+def rename_model(model: RoomModel, name: str, user: User | None = None) -> RoomModel:
+    """Give a registered model another name.
+
+    Args:
+        model: The model concerned.
+        name: The new name.
+        user: The staff user making the change (recorded in the audit log).
+
+    Returns:
+        The model.
+    """
+    model.name = _model_name(name, ignore=model)
+    model.save(update_fields=["name", "updated_at"])
+    record(user, "model.renamed", f"Renamed model to {model.name}", model)
+    return model
+
+
+@transaction.atomic
+def remove_model(model: RoomModel, user: User | None = None) -> None:
+    """Take a model off the register. Its files stay where they are.
+
+    Args:
+        model: The model concerned.
+        user: The staff user making the change (recorded in the audit log).
+
+    Raises:
+        VenueError: When a room uses it.
+    """
+    if model.rooms.exists():
+        raise VenueError("A room uses this model, so it cannot be removed.")
+    record(user, "model.removed", f"Removed model {model.name}", model)
+    model.delete()
+
+
+@transaction.atomic
+def delete_layout(layout: Layout, user: User | None = None) -> None:
+    """Delete a layout and its seats, unless an event or a date still uses it.
+
+    A layout that any date (draft, published, cancelled or past) points at must stay, because the
+    tickets sold for it refer to its seats. Copies made from it keep working.
+
+    Args:
+        layout: The seat layout concerned.
+        user: The staff user making the change (recorded in the audit log).
+
+    Raises:
+        VenueError: When a date or an event's default layout uses it.
+    """
+    from venue_ticketing.catalog.models import Event
+
+    if layout.occurrences.exists():
+        raise VenueError("This layout is used by an event date, so it cannot be deleted.")
+    if Event.objects.filter(default_layout=layout).exists():
+        raise VenueError("An event starts from this layout, so it cannot be deleted.")
+    record(user, "layout.deleted", f"Deleted layout {layout.name}", layout)
+    # A section refuses to go while it has seats, so the seats are removed first.
+    layout.seats.all().delete()
+    layout.delete()
+
+
+@transaction.atomic
+def delete_room(room: Room, user: User | None = None) -> None:
+    """Delete an empty room. A place left with no rooms goes with it.
+
+    Args:
+        room: The room concerned.
+        user: The staff user making the change (recorded in the audit log).
+
+    Raises:
+        VenueError: When the room still has layouts, or a date or an event uses it.
+    """
+    from venue_ticketing.catalog.models import Event
+
+    if room.layouts.exists():
+        raise VenueError("Delete this room's layouts first.")
+    if room.occurrences.exists() or Event.objects.filter(default_room=room).exists():
+        raise VenueError("An event or a date uses this room, so it cannot be deleted.")
+    record(user, "room.deleted", f"Deleted room {room.name}", room)
+    location = room.location
+    room.delete()
+    if not location.rooms.exists():
+        location.delete()
 
 
 @transaction.atomic
@@ -75,6 +209,7 @@ def copy_layout(layout: Layout, name: str | None = None) -> Layout:
                 x=seat.x,
                 y=seat.y,
                 z=seat.z,
+                excluded=seat.excluded,
                 service_status=seat.service_status,
                 service_reason=seat.service_reason,
                 service_changed_at=seat.service_changed_at,
@@ -194,6 +329,66 @@ def apply_seat_list(layout: Layout, data: dict[str, Any], user: User | None = No
 
 
 @transaction.atomic
+def create_layout(
+    room: Room, name: str, kind: str = Layout.FIXED, user: User | None = None
+) -> Layout:
+    """Add a layout to a room, starting with every seat of the room's model.
+
+    Args:
+        room: The room concerned.
+        name: The layout's name.
+        kind: ``Layout.FIXED`` or ``Layout.DYNAMIC``.
+        user: The staff user making the change (recorded in the audit log).
+
+    Returns:
+        The new layout.
+    """
+    layout = Layout.objects.create(room=room, name=name.strip(), kind=kind)
+    if room.room_model:
+        try:
+            seats = model_files.read_folder(room.room_model.folder)
+        except model_files.ModelFileError as error:
+            raise VenueError(str(error)) from error
+        return apply_seat_list(layout, seats, user)
+    return layout
+
+
+@transaction.atomic
+def set_unused_seats(layout: Layout, seat_keys: list[str], user: User | None = None) -> Layout:
+    """Say which seats a layout leaves out. Every other seat is used.
+
+    A layout that dates already use is copied first, so those dates keep their seats.
+
+    Args:
+        layout: The seat layout concerned.
+        seat_keys: The seats to leave out.
+        user: The staff user making the change (recorded in the audit log).
+
+    Returns:
+        The layout holding the change (a copy when the original was locked).
+
+    Raises:
+        VenueError: When a seat key is not in the layout.
+    """
+    unknown = set(seat_keys) - set(layout.seats.values_list("seat_key", flat=True))
+    if unknown:
+        raise VenueError(f"Seat {sorted(unknown)[0]} is not in this layout.")
+    # Saving the same choice again must not copy a layout that is in use.
+    if set(seat_keys) == set(layout.seats.filter(excluded=True).values_list("seat_key", flat=True)):
+        return layout
+    target = editable_layout(layout)
+    target.seats.filter(seat_key__in=seat_keys).update(excluded=True)
+    target.seats.exclude(seat_key__in=seat_keys).update(excluded=False)
+    record(
+        user,
+        "layout.seats_left_out",
+        f"Left out {len(set(seat_keys))} seats on {target.name}",
+        target,
+    )
+    return target
+
+
+@transaction.atomic
 def accept_layout(layout: Layout, user: User | None = None) -> Layout:
     """The tenant accepts a prepared layout. Only layouts with seats can be accepted.
 
@@ -204,7 +399,7 @@ def accept_layout(layout: Layout, user: User | None = None) -> Layout:
     Returns:
         The accepted layout.
     """
-    if not layout.seats.exists():
+    if not layout.seats.filter(excluded=False).exists():
         raise VenueError("A layout needs seats before it can be accepted.")
     if layout.accepted_at is None:
         layout.accepted_at = timezone.now()

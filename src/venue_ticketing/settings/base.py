@@ -146,8 +146,10 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-# Staff sessions last one working day, then sign-in is needed again.
+# A staff session ends after 8 hours with no activity. Every request renews it, so someone who is
+# working in the dashboard is never signed out in the middle of a task.
 SESSION_COOKIE_AGE = 8 * 60 * 60
+SESSION_SAVE_EVERY_REQUEST = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 
@@ -198,6 +200,10 @@ CENTRAL_ADMIN_SECRET = env("CENTRAL_ADMIN_SECRET", default="")
 PLATFORM_VERSION = env("PLATFORM_VERSION", default="0.1.0")
 # True only in the central admin deployment, which then serves the /central endpoints.
 CENTRAL_ADMIN_ENABLED = env.bool("CENTRAL_ADMIN_ENABLED", default=False)
+
+# Where the 3D room models are kept: one folder per model, holding model.glb and seats.json.
+# A folder added here can be registered on the Models page without changing any code.
+ROOM_MODELS_DIR = Path(env("ROOM_MODELS_DIR", default=str(BASE_DIR / "room-models")))
 # A signed request older than this is refused, so a captured one cannot be replayed later.
 CENTRAL_SIGNATURE_MAX_AGE_SECONDS = 300
 PAYMENT_PROVIDER = env("PAYMENT_PROVIDER", default="fake")

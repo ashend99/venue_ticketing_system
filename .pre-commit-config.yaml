@@ -9,6 +9,8 @@ repos:
       - id: check-toml
       - id: check-merge-conflict
       - id: check-added-large-files
+        # 3D room models are large by nature; everything else keeps the size limit.
+        exclude: ^room-models/.*\.glb$
       - id: detect-private-key
 
   - repo: https://github.com/astral-sh/ruff-pre-commit

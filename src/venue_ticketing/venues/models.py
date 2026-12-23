@@ -28,6 +28,28 @@ class Location(BaseModel):
         return self.name
 
 
+class RoomModel(BaseModel):
+    """A 3D room model that has been registered so rooms can use it.
+
+    ``folder`` only says where the files are (inside ``ROOM_MODELS_DIR``); ``name`` is what people
+    see and was given at registration.
+    """
+
+    name = models.CharField(max_length=100, unique=True)
+    folder = models.CharField(max_length=64, unique=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        """Show the model's registered name.
+
+        Returns:
+            The name.
+        """
+        return self.name
+
+
 class Room(BaseModel):
     """A physical space in a location. Each room has its own name, even if two are identical."""
 
@@ -35,6 +57,11 @@ class Room(BaseModel):
     name = models.CharField(max_length=200)
     # The break needed after one use before the next can start.
     gap_minutes = models.PositiveIntegerField(default=0)
+    # The 3D model of this room. It fixes where the seats are; every layout of the room starts
+    # with all of them.
+    room_model = models.ForeignKey(
+        RoomModel, null=True, blank=True, on_delete=models.PROTECT, related_name="rooms"
+    )
 
     class Meta:
         ordering = ["name"]
@@ -125,6 +152,9 @@ class Seat(BaseModel):
     seat_label = models.CharField(max_length=20, blank=True)
     # The seat's place in the layout's seat list. The availability string follows this order.
     sort_order = models.PositiveIntegerField(default=0)
+    # Left out of this layout: not shown to buyers and never sold. Different from a broken seat,
+    # which stays on the map as unavailable.
+    excluded = models.BooleanField(default=False)
     x = models.FloatField(null=True, blank=True)
     y = models.FloatField(null=True, blank=True)
     z = models.FloatField(null=True, blank=True)

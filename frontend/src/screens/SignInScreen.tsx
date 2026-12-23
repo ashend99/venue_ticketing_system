@@ -14,7 +14,7 @@ interface LoginResult {
 
 /** Sign in with a password, then the second step when the account needs one. */
 export default function SignInScreen() {
-  const { setUser } = useAuth()
+  const { setUser, sessionEnded } = useAuth()
   const [step, setStep] = useState<Step>('password')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -95,6 +95,11 @@ export default function SignInScreen() {
   return (
     <main className="card">
       <h1>Sign in</h1>
+      {sessionEnded && (
+        <p role="status">
+          Your session ended, so please sign in again. Anything you had not saved was not kept.
+        </p>
+      )}
       {step === 'password' ? (
         <form onSubmit={submitPassword}>
           <label>

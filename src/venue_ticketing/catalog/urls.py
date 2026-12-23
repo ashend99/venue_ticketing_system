@@ -23,6 +23,7 @@ urlpatterns = [
         views.BulkScheduleView.as_view(),
         name="bulk-schedule",
     ),
+    path("events/<uuid:event_id>/publish-all", views.PublishAllView.as_view(), name="publish-all"),
     path("tiers/<uuid:tier_id>", views.TierDetailView.as_view(), name="tier-detail"),
     path("price-templates", views.PriceTemplateView.as_view(), name="price-templates"),
     path(

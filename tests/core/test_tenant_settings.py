@@ -86,7 +86,9 @@ def test_display_settings_endpoint_is_public_and_returns_the_format() -> None:
         "terms_version",
         "site_cancellation_enabled",
         "site_cancellation_rules",
+        "live",
     }
+    assert body["live"] is False
 
 
 def test_display_settings_endpoint_is_read_only() -> None:

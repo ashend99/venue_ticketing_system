@@ -107,7 +107,7 @@ def send_daily(now: datetime | None = None) -> bool:
     if not tenant.daily_report_enabled or not to:
         return False
     local = to_tenant_time(now, tenant.time_zone)
-    if local.hour < tenant.daily_report_hour:
+    if local.time() < tenant.daily_report_time:
         return False
     day = tenant_today(tenant.time_zone, now) - timedelta(days=1)
     services.build_missing(now)

@@ -145,7 +145,7 @@ class FakeProvider:
         if self.fail_checkout:
             raise ProviderError("The payment provider is not answering.")
         session_id = f"fake_{uuid.uuid4().hex}"
-        return CheckoutSession(session_id, f"{settings.PUBLIC_BASE_URL}/pay/fake/{session_id}")
+        return CheckoutSession(session_id, f"{settings.PUBLIC_BASE_URL}/site/pay/fake/{session_id}")
 
     def make_webhook(
         self,

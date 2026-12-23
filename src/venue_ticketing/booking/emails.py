@@ -103,7 +103,7 @@ def order_link(order: Order, token: str) -> str:
     Returns:
         The order-page URL with the token.
     """
-    return f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}?token={token}"
+    return f"{settings.PUBLIC_BASE_URL}/site/orders/{order.pk}?token={token}"
 
 
 def notify_email_corrected(order: Order, old_email: str | None, token: str) -> None:
@@ -148,7 +148,7 @@ def _page(order: Order) -> str:
     Returns:
         The order-page URL without a token.
     """
-    return f"{settings.PUBLIC_BASE_URL}/orders/{order.pk}"
+    return f"{settings.PUBLIC_BASE_URL}/site/orders/{order.pk}"
 
 
 def send_code(order: Order, purpose: str, code: str) -> None:

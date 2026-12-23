@@ -1,6 +1,7 @@
 """The tenant setup checklist and going live."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from django.core.exceptions import ValidationError
@@ -11,7 +12,7 @@ from django.utils import timezone
 from venue_ticketing.accounts.models import User
 from venue_ticketing.audit.services import record
 from venue_ticketing.catalog.models import PriceTier
-from venue_ticketing.core.models import TenantSettings
+from venue_ticketing.core.models import TenantSettings, TermsVersion
 from venue_ticketing.venues.models import Layout
 
 DEFAULT_NAME = "My organisation"
@@ -33,7 +34,7 @@ EDITABLE_FIELDS = (
     "staff_hold_max_seats",
     "ticket_paper_size",
     "daily_report_enabled",
-    "daily_report_hour",
+    "daily_report_time",
     "daily_report_recipients",
     "entry_opens_minutes",
     "site_cancellation_enabled",
@@ -59,7 +60,7 @@ LABELS = {
     "staff_hold_max_seats": "Most seats a staff hold can have",
     "ticket_paper_size": "Printed ticket size",
     "daily_report_enabled": "Daily report email",
-    "daily_report_hour": "Daily report hour",
+    "daily_report_time": "Daily report time",
     "daily_report_recipients": "Daily report recipients",
     "entry_opens_minutes": "Minutes before the start that entry opens",
     "site_cancellation_enabled": "Online cancelling",
@@ -118,7 +119,7 @@ def checklist() -> list[Item]:
             "Rooms and layouts",
             True,
             Layout.objects.filter(accepted_at__isnull=False).exists(),
-            hint="Name your rooms and accept at least one prepared layout.",
+            hint="Add your rooms and confirm at least one layout.",
         ),
         Item(
             "price_templates",
@@ -194,6 +195,12 @@ def _coerce(name: str, value: Any) -> Any:
             return value.strip().lower() == "true"
         if not isinstance(value, bool):
             raise SetupError(f"{label}: choose on or off.")
+    elif isinstance(field, models.TimeField):
+        # A time of day such as 08:00 or 17:30 (24-hour clock).
+        try:
+            return datetime.strptime(str(value).strip()[:5], "%H:%M").time()  # noqa: DTZ007 - a time of day has no zone
+        except ValueError:
+            raise SetupError(f"{label}: enter a time such as 08:00 or 17:30.") from None
     elif isinstance(field, models.IntegerField) and not isinstance(value, int):
         try:
             return int(str(value).strip())
@@ -248,9 +255,16 @@ def update_settings(user: User, values: dict[str, Any]) -> TenantSettings:
             changed[field] = value
             setattr(settings, field, value)
     if "terms_text" in changed:
-        # A new version number lets each order show which terms the buyer accepted.
+        # A new version number lets each order show which terms the buyer accepted. Every version
+        # is kept, so those words can be read back later.
         current = settings.terms_version
+        TermsVersion.objects.get_or_create(
+            version=current, defaults={"text": TenantSettings.load().terms_text}
+        )
         settings.terms_version = str(int(current) + 1) if current.isdigit() else "1"
+        TermsVersion.objects.update_or_create(
+            version=settings.terms_version, defaults={"text": changed["terms_text"]}
+        )
     if changed:
         try:
             settings.full_clean()

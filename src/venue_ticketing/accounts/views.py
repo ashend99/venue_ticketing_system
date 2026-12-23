@@ -26,7 +26,7 @@ from .serializers import (
     RecoveryCodesSerializer,
     UserSerializer,
 )
-from .services import InvalidCredentials, authenticate_password
+from .services import InvalidCredentials, authenticate_password, locked_error
 
 PENDING_USER_KEY = "pending_second_step_user"
 PENDING_TIME_KEY = "pending_second_step_at"
@@ -152,8 +152,16 @@ class LoginView(APIView):
             user = authenticate_password(
                 serializer.validated_data["email"], serializer.validated_data["password"]
             )
-        except InvalidCredentials:
-            return Response({"detail": INVALID_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
+        except InvalidCredentials as refused:
+            return Response(
+                {
+                    "code": refused.code,
+                    "detail": refused.detail,
+                    "retry_after_seconds": refused.retry_after_seconds,
+                    "attempts_left": refused.attempts_left,
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
 
         # The role demands it, or the user chose to set it up: either way it is then required.
         needs_step = user.second_step_required or second_step.has_confirmed_device(user)
@@ -232,7 +240,15 @@ class SecondStepView(APIView):
         if user is None:
             return Response({"detail": PENDING_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
         if user.is_locked():
-            return Response({"detail": INVALID_MESSAGE}, status=status.HTTP_401_UNAUTHORIZED)
+            locked = locked_error(user, timezone.now())
+            return Response(
+                {
+                    "code": locked.code,
+                    "detail": locked.detail,
+                    "retry_after_seconds": locked.retry_after_seconds,
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
         try:
             second_step.verify_second_step(user, serializer.validated_data["code"])
         except second_step.SecondStepError:

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import { Notices } from '../ui'
 import { api, ApiError } from '../api'
 import type { RefundRow } from '../types'
 
@@ -42,32 +43,38 @@ export default function RefundQueue() {
   return (
     <>
       <h2>Refunds that need attention</h2>
-      {message && <p role="status">{message}</p>}
+      <Notices message={message} />
       {rows.length === 0 ? (
         <p>No refunds are stuck.</p>
       ) : (
-        <ul>
+        <ul className="rows">
           {rows.map((row) => (
             <li key={row.id}>
-              Order {row.reference}: {row.amount_display} ({row.status.replace('_', ' ')})
-              {row.last_error && <small> — {row.last_error}</small>}
-              <button type="button" onClick={() => void act(row.id, 'retry')}>
-                Try again
-              </button>
-              <label>
-                How it was paid ({row.reference})
-                <input
-                  value={references[row.id] ?? ''}
-                  onChange={(e) => setReferences({ ...references, [row.id]: e.target.value })}
-                />
-              </label>
-              <button
-                type="button"
-                disabled={!references[row.id]}
-                onClick={() => void act(row.id, 'mark-done')}
-              >
-                Mark done by hand
-              </button>
+              <span className="row-main">
+                Order {row.reference}: {row.amount_display} ({row.status.replace('_', ' ')})
+                {row.last_error && <small> — {row.last_error}</small>}
+              </span>
+              <div className="actions">
+                <button type="button" onClick={() => void act(row.id, 'retry')}>
+                  Try again
+                </button>
+              </div>
+              <div className="toolbar-row">
+                <label>
+                  How it was paid ({row.reference})
+                  <input
+                    value={references[row.id] ?? ''}
+                    onChange={(e) => setReferences({ ...references, [row.id]: e.target.value })}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={!references[row.id]}
+                  onClick={() => void act(row.id, 'mark-done')}
+                >
+                  Mark done by hand
+                </button>
+              </div>
             </li>
           ))}
         </ul>

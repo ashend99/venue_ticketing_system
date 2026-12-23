@@ -11,19 +11,19 @@ export default function FakePayPage({ sessionId }: { sessionId: string }) {
       const result = await api<{ order: string }>('POST', `/payments/fake/${sessionId}/pay`, {
         outcome,
       })
-      window.location.assign(`/orders/${result.order}`)
+      window.location.assign(`/site/orders/${result.order}`)
     } catch {
       setMessage('The test payment page is only available in development.')
     }
   }
 
   return (
-    <main className="card buyer">
+    <div className="site-page narrow">
       <h1>Test payment</h1>
       <p>This page stands in for the payment provider while developing.</p>
       <button onClick={() => send('pay')}>Pay</button>{' '}
       <button onClick={() => send('fail')}>Fail</button>
       {message && <p role="alert">{message}</p>}
-    </main>
+    </div>
   )
 }
