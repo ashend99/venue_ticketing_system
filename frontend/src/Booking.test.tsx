@@ -32,7 +32,7 @@ const event = {
   name: 'Concert',
   description: '',
   image_url: '',
-  schedule_mode: 'single',
+  sales_open_at: null,
   default_layout_id: 'l1',
   tiers: [],
   section_prices: {},
@@ -176,6 +176,33 @@ describe('seat selection and checkout', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Seat A1' }))
     fireEvent.click(screen.getByRole('button', { name: /Hold 1 seat/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('A1')
+  })
+
+  it('shows the hold already running in another window instead of holding twice', async () => {
+    window.history.pushState({}, '', `/site/events/${ID}`)
+    let held = false
+    mockApi({
+      ...bookingRoutes,
+      // Nothing was held when this window opened; the other window held the seat afterwards.
+      'GET /holds/current': () =>
+        held ? { json: hold } : { status: 404, json: { code: 'no_hold' } },
+      'POST /holds': () => {
+        held = true
+        return {
+          status: 409,
+          json: {
+            code: 'already_holding',
+            detail: 'You are already holding these seats.',
+            seat_keys: ['A1'],
+          },
+        }
+      },
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Seat A1' }))
+    fireEvent.click(screen.getByRole('button', { name: /Hold 1 seat/ }))
+    expect(await screen.findByText('Held for 9 minutes')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('already holding')
   })
 
   it('continues a running hold after a refresh, then releases it', async () => {

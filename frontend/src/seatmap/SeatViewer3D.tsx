@@ -135,7 +135,12 @@ export default function SeatViewer3D({
       if (info.type === 1) downAt = { x: scene.pointerX, y: scene.pointerY } // pointer down
       if (info.type !== 32 || scene.activeCamera !== overview) return // pointer tap
       if (downAt && Math.hypot(scene.pointerX - downAt.x, scene.pointerY - downAt.y) > 6) return
-      const hit = scene.pick(scene.pointerX, scene.pointerY, (mesh) => !!mesh.metadata?.seatKey)
+      // A predicate replaces Babylon's own isPickable check, so taken seats are excluded here.
+      const hit = scene.pick(
+        scene.pointerX,
+        scene.pointerY,
+        (mesh) => !!mesh.metadata?.seatKey && mesh.isPickable,
+      )
       const key = hit?.pickedMesh?.metadata?.seatKey as string | undefined
       if (key) toggle.current(key)
     })

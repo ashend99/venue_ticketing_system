@@ -8,6 +8,7 @@ import type {
   OrderInfo,
   PublicLayout,
 } from './types'
+import { useChosenSeats } from './seatmap/chosenSeats'
 import SeatMap2D from './seatmap/SeatMap2D'
 import { TicketTypes, tiersToSend, usePriceOptions } from './TicketTypes'
 import { useDisplaySettings } from './useDisplaySettings'
@@ -32,7 +33,6 @@ interface Props {
 export default function SeatPicker({ occurrenceId, layoutId }: Props) {
   const [layout, setLayout] = useState<PublicLayout | null>(null)
   const [availability, setAvailability] = useState('')
-  const [chosen, setChosen] = useState<string[]>([])
   const [hold, setHold] = useState<HoldInfo | null>(null)
   const [view, setView] = useState<'2d' | '3d'>('2d')
   const options = usePriceOptions(occurrenceId)
@@ -85,10 +85,7 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
     return map
   }, [layout, availability])
 
-  const toggle = (key: string) =>
-    setChosen((current) =>
-      current.includes(key) ? current.filter((k) => k !== key) : [...current, key],
-    )
+  const { chosen, lost, toggle, setPicks } = useChosenSeats(statusByKey)
 
   // Re-price the picked seats whenever the picks or their ticket types change.
   const tiersKey = JSON.stringify(tiersToSend(chosen, layout?.seats ?? [], options, picked) ?? {})
@@ -137,7 +134,11 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
       )
     } catch (caught) {
       setError(describe(caught))
-      setChosen([])
+      setPicks([])
+      // Held in another window: show that hold here instead of a second one.
+      const body = caught instanceof ApiError ? (caught.body as { code?: string } | null) : null
+      if (body?.code === 'already_holding')
+        await api<HoldInfo>('GET', '/holds/current').then(setHold, () => undefined)
     }
     setBusy(false)
   }
@@ -145,7 +146,7 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
   const release = async () => {
     if (hold) await api('DELETE', `/holds/${hold.id}`)
     setHold(null)
-    setChosen([])
+    setPicks([])
   }
 
   const pay = async () => {
@@ -298,6 +299,7 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
           {chosen.length} {chosen.length === 1 ? 'seat' : 'seats'} · Total {quote.total}
         </p>
       )}
+      {lost.length > 0 && <p role="alert">Just taken by someone else: {lost.join(', ')}.</p>}
       {error && <p role="alert">{error}</p>}
       <button onClick={holdSeats} disabled={busy || chosen.length === 0}>
         Hold {chosen.length || ''} seat{chosen.length === 1 ? '' : 's'}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { api, ApiError } from '../api'
 import { approvalFor } from '../approvals'
+import { useChosenSeats } from '../seatmap/chosenSeats'
 import { useAuth } from '../AuthContext'
 import { formatDateTime, SALE_STATUS_LABEL } from '../format'
 import { TicketTypes, tiersToSend, usePriceOptions } from '../TicketTypes'
@@ -27,7 +28,6 @@ export default function BoxOfficeScreen() {
   const [showingId, setShowingId] = useState('')
   const [layout, setLayout] = useState<PublicLayout | null>(null)
   const [availability, setAvailability] = useState('')
-  const [chosen, setChosen] = useState<string[]>([])
   const options = usePriceOptions(showingId)
   const [picked, setPicked] = useState<Record<string, string>>({})
   const [range, setRange] = useState({ first: '', last: '' })
@@ -99,6 +99,8 @@ export default function BoxOfficeScreen() {
     return map
   }, [layout, availability])
 
+  const { chosen, lost, toggle, setPicks } = useChosenSeats(statusByKey)
+
   const describe = (caught: unknown): string => {
     if (caught instanceof ApiError) {
       const body = caught.body as { code?: string; seat_keys?: string[] } | null
@@ -109,11 +111,6 @@ export default function BoxOfficeScreen() {
     return 'Something went wrong. Please try again.'
   }
 
-  const toggle = (key: string) =>
-    setChosen((current) =>
-      current.includes(key) ? current.filter((k) => k !== key) : [...current, key],
-    )
-
   async function addRange() {
     setError('')
     try {
@@ -121,7 +118,7 @@ export default function BoxOfficeScreen() {
         'GET',
         `/admin/occurrences/${showingId}/seat-range?first=${encodeURIComponent(range.first)}&last=${encodeURIComponent(range.last)}`,
       )
-      setChosen((current) => [...new Set([...current, ...found.seat_keys])])
+      setPicks((current) => [...new Set([...current, ...found.seat_keys])])
     } catch (caught) {
       setError(describe(caught))
     }
@@ -140,7 +137,11 @@ export default function BoxOfficeScreen() {
       )
     } catch (caught) {
       setError(describe(caught))
-      setChosen([])
+      setPicks([])
+      // Held in another window: show that hold here instead of a second one.
+      const body = caught instanceof ApiError ? (caught.body as { code?: string } | null) : null
+      if (body?.code === 'already_holding')
+        await api<HoldInfo>('GET', '/admin/holds/current').then(setHold, () => undefined)
     }
     setBusy(false)
   }
@@ -148,7 +149,7 @@ export default function BoxOfficeScreen() {
   async function giveBack() {
     if (hold) await api('DELETE', `/admin/holds/${hold.id}`)
     setHold(null)
-    setChosen([])
+    setPicks([])
     setPrices({})
   }
 
@@ -192,7 +193,7 @@ export default function BoxOfficeScreen() {
       })
       setResult(sale)
       setHold(null)
-      setChosen([])
+      setPicks([])
       setPrices({})
     } catch (caught) {
       setError(describe(caught))
@@ -369,6 +370,7 @@ export default function BoxOfficeScreen() {
               </fieldset>
             ))}
             <p>Chosen: {chosen.join(', ') || 'none'}</p>
+            {lost.length > 0 && <p role="alert">Not available: {lost.join(', ')}.</p>}
             {layout && (
               <TicketTypes
                 chosen={chosen}

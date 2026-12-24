@@ -2,6 +2,7 @@
 
 import threading
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from django.db import connection
@@ -69,11 +70,56 @@ def test_a_new_hold_replaces_the_guests_previous_one() -> None:
     assert services.active_hold(guest()) == second
 
 
-def test_a_guest_can_choose_the_same_seats_again() -> None:
+def test_seats_already_held_cannot_be_held_again_from_another_window() -> None:
     occurrence = on_sale_occurrence()
-    hold_seats(occurrence, ["A1"])
-    again = hold_seats(occurrence, ["A1"])
-    assert again.status == Hold.ACTIVE
+    first = hold_seats(occurrence, ["A1", "A2"])
+    with pytest.raises(services.BookingError) as error:
+        hold_seats(occurrence, ["A2", "B1"])
+    assert (error.value.code, error.value.seat_keys) == ("already_holding", ["A2"])
+    first.refresh_from_db()
+    assert first.status == Hold.ACTIVE
+    assert seat(occurrence, "B1").status == OccurrenceSeat.AVAILABLE
+
+
+def test_a_guest_can_choose_the_same_seats_after_giving_them_back() -> None:
+    occurrence = on_sale_occurrence()
+    first = hold_seats(occurrence, ["A1"])
+    services.release_hold(first.pk, guest())
+    assert hold_seats(occurrence, ["A1"]).status == Hold.ACTIVE
+
+
+@pytest.mark.parametrize(
+    "status", [OccurrenceSeat.SOLD, OccurrenceSeat.BLOCKED, OccurrenceSeat.RESERVED]
+)
+def test_a_taken_seat_cannot_be_held(status: str) -> None:
+    occurrence = on_sale_occurrence()
+    # A sold seat must name its order line; the database insists.
+    line = uuid4() if status == OccurrenceSeat.SOLD else None
+    OccurrenceSeat.objects.filter(pk=seat(occurrence, "A1").pk).update(
+        status=status, order_item_id=line
+    )
+    with pytest.raises(services.BookingError) as error:
+        hold_seats(occurrence, ["A1"])
+    assert (error.value.code, error.value.seat_keys) == ("seat_unavailable", ["A1"])
+
+
+def test_an_out_of_service_seat_cannot_be_held() -> None:
+    occurrence = on_sale_occurrence()
+    Seat.objects.filter(pk=seat(occurrence, "A1").seat_id).update(
+        service_status=Seat.OUT_OF_SERVICE
+    )
+    with pytest.raises(services.BookingError):
+        hold_seats(occurrence, ["A1"])
+
+
+def test_a_seat_waiting_for_payment_cannot_be_held_even_by_the_same_guest() -> None:
+    occurrence = on_sale_occurrence()
+    hold = hold_seats(occurrence, ["A1"])
+    services.create_order(guest(), hold.pk, "a@example.com", "", True)
+    for who in (1, 2):
+        with pytest.raises(services.BookingError) as error:
+            hold_seats(occurrence, ["A1"], who=who)
+        assert error.value.code == "seat_unavailable"
 
 
 def test_a_hold_expires_and_the_seat_returns_without_any_job() -> None:

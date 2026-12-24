@@ -191,6 +191,9 @@ def create_hold(
 ) -> Hold:
     """Hold seats for a guest: all or nothing, and a new hold replaces the guest's old one.
 
+    Seats the guest is already holding for this showing cannot be held a second time. That only
+    happens from another window, and replacing the first hold would make it fail at payment.
+
     A staff hold (desk or phone sale) uses the staff limits and may start when staff sales open,
     which can be before the public opening time.
 
@@ -232,6 +235,13 @@ def create_hold(
         .filter(wanted)
         .order_by("id")
     )
+    if old is not None and old.expires_at > now and old.occurrence_id == occurrence.pk:
+        mine = set(old.items.values_list("seat_key", flat=True))
+        again = [key for key in seat_keys if key in mine]
+        if again:
+            raise BookingError(
+                "already_holding", "You are already holding these seats.", again, 409
+            )
     if old is not None:
         _release_locked(old)
         for row in locked:
