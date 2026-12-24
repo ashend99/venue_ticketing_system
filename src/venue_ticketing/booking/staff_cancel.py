@@ -14,17 +14,21 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from kombu.exceptions import OperationalError
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from venue_ticketing.access.catalog import ALLOWED
 from venue_ticketing.access.permissions import has_action
+from venue_ticketing.access.services import mode_for
 from venue_ticketing.accounts.models import User
+from venue_ticketing.approvals.models import ApprovalRequest
 from venue_ticketing.catalog.models import Event, Occurrence, Postponement
 from venue_ticketing.payments import refunds
 from venue_ticketing.payments.models import Refund
 
-from . import emails, flows, showings, tasks
+from . import emails, flows, removal, showings, tasks
 from .models import PostponementNotice
 from .services import BookingError
 from .staff import StaffView, _order, _text, authorise, can_attempt, refund_data, staff_order_data
@@ -315,6 +319,63 @@ class EventCancelAdminView(StaffView):
         for occurrence_id in ids:
             _dispatch(tasks.run_cancellation, str(occurrence_id))
         return Response({"occurrences": [_progress_data(i) for i in ids]})
+
+
+class RemoveInput(serializers.Serializer[Any]):
+    """What happens to sold tickets when a published event is removed."""
+
+    tickets = serializers.ChoiceField(choices=list(removal.CHOICES))
+    approval_id = serializers.UUIDField(required=False)
+
+
+class EventRemovalView(StaffView):
+    """Remove a published event. Owners may; others need the owner's approval."""
+
+    permission_classes = [IsAuthenticated, can_attempt("event.delete")]
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def get(self, request: Request, event_id: UUID) -> Response:
+        """What removing would affect.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event.
+
+        Returns:
+            Whether it was published, and the upcoming showings and sold tickets.
+        """
+        return Response(removal.summary(event_id))
+
+    @extend_schema(request=RemoveInput, responses=OpenApiTypes.OBJECT)
+    def post(self, request: Request, event_id: UUID) -> Response:
+        """Remove the event, then queue any cancelling and refunding.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event.
+
+        Returns:
+            The IDs of the cancelled showings.
+        """
+        data = RemoveInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        user = cast(User, request.user)
+        tickets = data.validated_data["tickets"]
+        approval_id = _text(data.validated_data.get("approval_id"))
+        with transaction.atomic():
+            authorise(user, "event.delete", approval_id)
+            # An approval is for one event and one choice, not for whatever is removed next.
+            if approval_id and mode_for(user, "event.delete") != ALLOWED:
+                payload = ApprovalRequest.objects.get(pk=approval_id).payload
+                if payload != {"event_id": str(event_id), "tickets": tickets}:
+                    raise PermissionDenied("That approval is for something else.")
+            cancelled = removal.remove_event(event_id, user, tickets)
+        if tickets == removal.REFUND:
+            _dispatch(tasks.finish_removal, str(event_id))
+        else:
+            for occurrence_id in cancelled:
+                _dispatch(tasks.run_cancellation, str(occurrence_id))
+        return Response({"occurrences": [str(i) for i in cancelled]})
 
 
 class OccurrenceProgressView(StaffView):

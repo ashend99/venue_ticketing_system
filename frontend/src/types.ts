@@ -167,6 +167,7 @@ export interface OccurrenceInfo {
   layout_id: string
   starts_at: string
   ends_at: string
+  public_sales_open_at: string
   sale_status: 'draft' | 'coming_soon' | 'on_sale' | 'closed' | 'paused' | 'cancelled' | 'postponed'
   status?: 'draft' | 'published' | 'paused' | 'cancelled' | 'postponed'
   postponement?: { new_starts_at: string | null; message: string }
@@ -179,7 +180,10 @@ export interface EventInfo {
   name: string
   description: string
   image_url: string
-  schedule_mode: 'single' | 'multiple'
+  /** When sales open for this event's dates; null means as soon as a date is published. */
+  sales_open_at: string | null
+  /** Set when a published event was deleted; its history is kept. */
+  removed_at?: string | null
   default_layout_id: string | null
   tiers: Tier[]
   section_prices: Record<string, string[]>

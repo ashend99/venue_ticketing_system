@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 
+import { useAuth } from '../AuthContext'
+import { useDisplaySettings } from '../useDisplaySettings'
+import RemoveEvent from './RemoveEvent'
 import { api } from '../api'
-import { SALE_STATUS_LABEL } from '../format'
+import { SALE_STATUS_LABEL, toLocalInput, formatDateTime } from '../format'
 import { useRoute } from '../router'
 import type { EventInfo, VenueTree } from '../types'
 import { Badge, BackLink, ConfirmDialog, Notices, PageHeader, Panel } from '../ui'
@@ -120,6 +123,7 @@ export default function EventsScreen() {
         setError('')
         go('events', id)
       }}
+      attempt={attempt}
       onDelete={async (item) => {
         await attempt(() => api('DELETE', `/admin/events/${item.id}`), `Deleted ${item.name}.`)
       }}
@@ -146,7 +150,9 @@ function EventList({
   onOpen,
   onCreate,
   onDelete,
+  attempt,
 }: {
+  attempt: (run: () => Promise<unknown>, done: string) => Promise<boolean>
   events: EventInfo[]
   layouts: LayoutChoice[]
   rooms: { id: string; name: string }[]
@@ -157,6 +163,10 @@ function EventList({
   onDelete: (event: EventInfo) => Promise<void>
 }) {
   const [toDelete, setToDelete] = useState<EventInfo | null>(null)
+  const [toRemove, setToRemove] = useState<EventInfo | null>(null)
+  const { modeFor } = useAuth()
+  const [removed, setRemoved] = useState<EventInfo[] | null>(null)
+  const published = (item: EventInfo) => item.occurrences.some((o) => o.status !== 'draft')
   const [name, setName] = useState('')
   const [layoutId, setLayoutId] = useState('')
   const [roomId, setRoomId] = useState('')
@@ -273,14 +283,16 @@ function EventList({
                       >
                         Open
                       </button>{' '}
-                      <button
-                        type="button"
-                        className="danger"
-                        aria-label={`Delete ${item.name}`}
-                        onClick={() => setToDelete(item)}
-                      >
-                        Delete
-                      </button>
+                      {(!published(item) || modeFor('event.delete') !== 'not_allowed') && (
+                        <button
+                          type="button"
+                          className="danger"
+                          aria-label={`Delete ${item.name}`}
+                          onClick={() => (published(item) ? setToRemove : setToDelete)(item)}
+                        >
+                          Delete
+                        </button>
+                      )}
                     </td>
                   </tr>
                 )
@@ -289,7 +301,31 @@ function EventList({
           </table>
         </div>
       )}
+      <div className="form-actions">
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            if (removed) setRemoved(null)
+            else void api<EventInfo[]>('GET', '/admin/events?removed=1').then(setRemoved)
+          }}
+        >
+          {removed ? 'Hide removed events' : 'Show removed events'}
+        </button>
+      </div>
+      {removed && <RemovedEvents events={removed} />}
       <PriceTemplates />
+      {toRemove && (
+        <RemoveEvent
+          event={toRemove}
+          attempt={async (run, done) => {
+            const worked = await attempt(run, done)
+            setRemoved(null)
+            return worked
+          }}
+          onClose={() => setToRemove(null)}
+        />
+      )}
       {toDelete && (
         <ConfirmDialog
           title={`Delete ${toDelete.name}?`}
@@ -304,10 +340,46 @@ function EventList({
             The event, its prices and its {toDelete.occurrences.length === 1 ? 'date' : 'dates'}{' '}
             will be removed. This cannot be undone.
           </p>
-          <p>An event that already has published dates cannot be deleted; cancel those instead.</p>
         </ConfirmDialog>
       )}
     </section>
+  )
+}
+
+/** Deleted events that had been published, kept so staff can still see their showings. */
+function RemovedEvents({ events }: { events: EventInfo[] }) {
+  const { time_zone: zone } = useDisplaySettings()
+  if (events.length === 0) return <p className="empty">No removed events.</p>
+  return (
+    <div className="table-wrap">
+      <table aria-label="Removed events">
+        <thead>
+          <tr>
+            <th>Event</th>
+            <th>Removed</th>
+            <th>Showings</th>
+          </tr>
+        </thead>
+        <tbody>
+          {events.map((item) => (
+            <tr key={item.id}>
+              <td>{item.name}</td>
+              <td>{item.removed_at && formatDateTime(item.removed_at, zone)}</td>
+              <td>
+                {item.occurrences.map((o) => (
+                  <div key={o.id}>
+                    {formatDateTime(o.starts_at, zone)}{' '}
+                    <Badge tone={SALE_TONE[o.sale_status]}>
+                      {SALE_STATUS_LABEL[o.sale_status]}
+                    </Badge>
+                  </div>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -329,7 +401,7 @@ function EventPage({
   const [details, setDetails] = useState({
     description: event.description,
     image: event.image_url,
-    mode: event.schedule_mode,
+    opens: event.sales_open_at ? toLocalInput(event.sales_open_at) : '',
   })
   const [tierName, setTierName] = useState('')
   const [tierAmount, setTierAmount] = useState('')
@@ -346,7 +418,11 @@ function EventPage({
         api('PATCH', `/admin/events/${event.id}`, {
           description: details.description,
           image_url: details.image,
-          schedule_mode: details.mode,
+          // Sent only when changed, so saving other details never moves sales times.
+          ...(details.opens &&
+            details.opens !== (event.sales_open_at ? toLocalInput(event.sales_open_at) : '') && {
+              sales_open_at: new Date(details.opens).toISOString(),
+            }),
         }),
       'Details saved.',
     )
@@ -506,17 +582,17 @@ function EventPage({
           />
         </label>
         <label>
-          Dates
-          <select
-            value={details.mode}
-            onChange={(e) =>
-              setDetails({ ...details, mode: e.target.value as 'single' | 'multiple' })
-            }
-          >
-            <option value="single">One date</option>
-            <option value="multiple">Many dates</option>
-          </select>
+          Sales open on
+          <input
+            type="datetime-local"
+            value={details.opens}
+            onChange={(e) => setDetails({ ...details, opens: e.target.value })}
+          />
         </label>
+        <p className="hint">
+          Applies to every upcoming date, published ones too. Left empty, a date sells as soon as it
+          is published.
+        </p>
         <div className="form-actions">
           <button type="submit">Save details</button>
         </div>

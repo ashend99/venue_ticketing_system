@@ -4,9 +4,9 @@ from uuid import UUID
 
 from celery import shared_task
 
-from venue_ticketing.catalog.models import Postponement
+from venue_ticketing.catalog.models import Event, Postponement
 
-from . import corrections, emails, reservations, services, showings
+from . import corrections, emails, removal, reservations, services, showings
 
 
 @shared_task(name="booking.expire")
@@ -48,6 +48,19 @@ def run_cancellation(occurrence_id: str, plan_id: str | None = None) -> int:
     return showings.run_cancellation(UUID(occurrence_id), plan)
 
 
+@shared_task(name="booking.finish_removal")
+def finish_removal(event_id: str) -> int:
+    """Cancel and refund the orders of a removed event.
+
+    Args:
+        event_id: Primary key of the event, as text.
+
+    Returns:
+        Number of refunds made.
+    """
+    return removal.finish_removal(UUID(event_id))
+
+
 @shared_task(name="booking.send_postponement_notices")
 def send_postponement_notices(plan_id: str, kind: str = "announced") -> int:
     """Email buyers about a postponement. Safe to run again: nobody is emailed twice.
@@ -77,7 +90,13 @@ def resume_showing_jobs() -> dict[str, int]:
     for plan_id in work["notices"]:
         for kind in ("announced", "date_set"):
             showings.send_notices(plan_id, kind)
-    return {key: len(value) for key, value in work.items()}
+    refunds = list(Event.objects.exclude(refunds_pending=[]).values_list("pk", flat=True))
+    for event_id in refunds:
+        removal.finish_removal(event_id)
+    counts = {key: len(value) for key, value in work.items()}
+    if refunds:
+        counts["removals"] = len(refunds)
+    return counts
 
 
 @shared_task(name="booking.expire_reservations")

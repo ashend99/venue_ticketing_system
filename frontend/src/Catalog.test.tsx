@@ -155,18 +155,19 @@ const occurrence = (over = {}) => ({
   layout_id: 'l1',
   starts_at: '2030-02-01T18:00:00Z',
   ends_at: '2030-02-01T20:00:00Z',
+  public_sales_open_at: '2029-12-01T09:00:30Z',
   sale_status: 'draft',
   status: 'draft',
   problems: [{ code: 'unpriced_sections', message: 'No price is set for: Back.' }],
   clashes: ['x'],
   ...over,
 })
-const event = (occurrences = [occurrence()], mode = 'single') => ({
+const event = (occurrences = [occurrence()]) => ({
   id: 'e1',
   name: 'Gala',
   description: 'A night out',
   image_url: '',
-  schedule_mode: mode,
+  sales_open_at: null,
   default_layout_id: 'l1',
   tiers: [{ id: 't1', name: 'Front', amount_minor: 5000, amount_display: 'Rs. 50.00' }],
   section_prices: {},
@@ -280,10 +281,9 @@ describe('events screen', () => {
       'GET /admin/price-templates': () => ({ json: [] }),
       'GET /admin/events': () => ({
         json: [
-          event(
-            [occurrence({ status: 'paused', sale_status: 'paused', problems: [], clashes: [] })],
-            'multiple',
-          ),
+          event([
+            occurrence({ status: 'paused', sale_status: 'paused', problems: [], clashes: [] }),
+          ]),
         ],
       }),
       'GET /admin/venues': () => ({ json: tree() }),
@@ -308,6 +308,7 @@ describe('events screen', () => {
       }),
     )
 
+    fireEvent.click(screen.getByRole('button', { name: 'Add more dates' }))
     fireEvent.click(screen.getByLabelText(/One date/))
     fireEvent.change(screen.getByLabelText('Starts'), { target: { value: '2030-03-01T10:00' } })
     fireEvent.change(screen.getByLabelText('Ends'), { target: { value: '2030-03-01T12:00' } })
@@ -315,6 +316,66 @@ describe('events screen', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.key === 'POST /admin/events/e1/occurrences')).toBe(true),
     )
+  })
+})
+
+describe('dates of an event', () => {
+  const open = async (occurrences: object[]) => {
+    const calls = mockApi({
+      ...base,
+      'GET /admin/events': () => ({ json: [event(occurrences as never)] }),
+      'GET /admin/events/e1': () => ({ json: event(occurrences as never) }),
+      'GET /admin/price-templates': () => ({ json: [] }),
+      'GET /admin/venues': () => ({ json: tree() }),
+      'PATCH /admin/events/e1': () => ({ json: {} }),
+      'DELETE /admin/events/e1/drafts': () => ({ json: { deleted: 2, kept: 0 } }),
+      'POST /admin/events/e1/bulk-schedule': () => ({ status: 201, json: {} }),
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Events' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Gala' }))
+    await screen.findByRole('heading', { name: 'Added dates' })
+    return calls
+  }
+
+  it('keeps a long list of dates closed until asked', async () => {
+    await open(Array.from({ length: 6 }, (_, i) => occurrence({ id: `o${i}` })))
+    expect(screen.queryByRole('button', { name: 'Change time' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show dates' }))
+    expect(screen.getAllByRole('button', { name: 'Change time' })).toHaveLength(6)
+    fireEvent.click(screen.getByRole('button', { name: 'Hide dates' }))
+    expect(screen.queryByRole('button', { name: 'Change time' })).not.toBeInTheDocument()
+  })
+
+  it('clears all draft dates after asking', async () => {
+    const calls = await open([occurrence({ id: 'o0' }), occurrence({ id: 'o1' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Clear drafts (2)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }))
+    expect(calls.some((c) => c.key === 'DELETE /admin/events/e1/drafts')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear drafts (2)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, clear' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Drafts cleared.')
+  })
+
+  it('shows when sales open for a date and changes it under Details', async () => {
+    const calls = await open([occurrence({ id: 'o0' })])
+    expect(screen.getByText(/^Sales open .*2029/)).toBeInTheDocument()
+    const saved = () => calls.filter((c) => c.key === 'PATCH /admin/events/e1')
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save details' }))
+
+    // Saving other details leaves sales times alone.
+    save()
+    await waitFor(() => expect(saved()).toHaveLength(1))
+    expect(saved()[0].body).not.toHaveProperty('sales_open_at')
+
+    fireEvent.change(screen.getByLabelText('Sales open on'), {
+      target: { value: '2029-11-01T10:00' },
+    })
+    save()
+    await waitFor(() => expect(saved()).toHaveLength(2))
+    expect(saved()[1].body).toMatchObject({
+      sales_open_at: new Date('2029-11-01T10:00').toISOString(),
+    })
   })
 })
 
@@ -354,7 +415,7 @@ describe("buyer's event page", () => {
     mockApi({
       'GET /display-settings': base['GET /display-settings'],
       [`GET /events/${id}`]: () => ({
-        json: event([occurrence({ sale_status: 'on_sale' }), second], 'multiple'),
+        json: event([occurrence({ sale_status: 'on_sale' }), second]),
       }),
     })
     render(<App />)
@@ -380,7 +441,7 @@ describe('buyer home page', () => {
     name: 'Gala Night',
     description: 'A night out',
     image_url: '',
-    schedule_mode: 'multiple',
+    sales_open_at: null,
     default_layout_id: 'l1',
     tiers: [
       { id: 't1', name: 'Front', amount_minor: 5000, amount_display: 'Rs. 50.00' },
@@ -393,7 +454,7 @@ describe('buyer home page', () => {
     ],
   }
 
-  it('lists events as cards with the next date, the lowest price and a link', async () => {
+  it('lists events as cards with the lowest price and a link', async () => {
     window.history.pushState({}, '', '/site')
     mockApi({
       'GET /display-settings': () => ({
@@ -404,11 +465,49 @@ describe('buyer home page', () => {
     render(<App />)
     const card = await screen.findByRole('link', { name: 'Gala Night' })
     expect(card).toHaveAttribute('href', `/site/events/${gala.id}`)
-    expect(within(card).getByText(/and 1 more date/)).toBeInTheDocument()
+    expect(within(card).queryByText(/more date/)).not.toBeInTheDocument()
     expect(within(card).getByText('From Rs. 20.00')).toBeInTheDocument()
     expect(within(card).getByText('On sale')).toBeInTheDocument()
+    expect(within(card).queryByText(/Sales open/)).not.toBeInTheDocument()
     // Not live yet: the site says payments are only tests.
     expect(screen.getByRole('note')).toHaveTextContent('payments here are tests')
+  })
+
+  it('shows a coming-soon event without a way to open or book it', async () => {
+    window.history.pushState({}, '', '/site')
+    const soon = (id: string, opens: string) =>
+      occurrence({ id, sale_status: 'coming_soon', public_sales_open_at: opens })
+    mockApi({
+      'GET /display-settings': () => ({ json: { tenant_name: 'R', time_zone: 'UTC' } }),
+      'GET /events': () => ({
+        json: [
+          {
+            ...gala,
+            occurrences: [soon('o1', '2029-12-20T09:00:00Z'), soon('o2', '2029-12-05T09:00:00Z')],
+          },
+        ],
+      }),
+    })
+    render(<App />)
+    // The earliest opening of its dates.
+    expect(await screen.findByText(/^Sales open 5 Dec 2029/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Gala Night' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Gala Night' })).not.toBeInTheDocument()
+  })
+
+  it('offers no dates or seats at the address of a coming-soon event', async () => {
+    window.history.pushState({}, '', `/site/events/${gala.id}`)
+    const soon = occurrence({
+      sale_status: 'coming_soon',
+      public_sales_open_at: '2029-12-05T09:00:00Z',
+    })
+    mockApi({
+      'GET /display-settings': () => ({ json: { tenant_name: 'R', time_zone: 'UTC' } }),
+      [`GET /events/${gala.id}`]: () => ({ json: { ...gala, occurrences: [soon] } }),
+    })
+    render(<App />)
+    expect(await screen.findByRole('status')).toHaveTextContent('Sales open 5 Dec 2029')
+    expect(screen.queryByRole('region', { name: 'Date and time' })).not.toBeInTheDocument()
   })
 
   it('says so when nothing is on sale, and when the events cannot be loaded', async () => {

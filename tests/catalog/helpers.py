@@ -69,8 +69,6 @@ def make_occurrence(
     **kwargs: Any,
 ) -> Occurrence:
     """A draft occurrence that opens sales a week before and closes at the start."""
-    if event.schedule_mode == Event.SINGLE and event.occurrences.exists():
-        services.set_schedule_mode(event, Event.MULTIPLE)
     opens = kwargs.pop("public_sales_open_at", start - timedelta(days=7))
     return services.create_occurrence(
         None,

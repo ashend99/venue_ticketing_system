@@ -23,6 +23,7 @@ const draftDate = {
   layout_id: 'l1',
   starts_at: '2030-02-01T18:00:00Z',
   ends_at: '2030-02-01T20:00:00Z',
+  public_sales_open_at: '2029-12-01T09:00:00Z',
   sale_status: 'draft',
   status: 'draft',
   problems: [],
@@ -34,7 +35,7 @@ const gala = {
   name: 'Gala',
   description: 'A night out',
   image_url: '',
-  schedule_mode: 'multiple',
+  sales_open_at: null,
   default_layout_id: 'l1',
   tiers: [
     { id: 't1', name: 'Front', amount_minor: 5000, amount_display: 'Rs. 50.00' },
@@ -192,6 +193,8 @@ describe('dates for continuous events and deleting events', () => {
     })
     render(<App />)
     await openGala()
+    fireEvent.click(screen.getByRole('button', { name: 'Add more dates' }))
+    fireEvent.click(screen.getByLabelText('Repeat over several days'))
     expect(screen.getByRole('button', { name: 'Add showings' })).toBeDisabled()
 
     // 2 Mondays-to-Wednesdays... pick a Monday 2030-03-04 to Wednesday 2030-03-06: 3 days.

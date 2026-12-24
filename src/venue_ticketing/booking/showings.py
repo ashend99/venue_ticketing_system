@@ -17,7 +17,12 @@ from django.db import IntegrityError, transaction
 from venue_ticketing.accounts.models import User
 from venue_ticketing.audit.services import record
 from venue_ticketing.catalog.models import Occurrence, OccurrenceSeat, Postponement
-from venue_ticketing.catalog.services import busy_window, db_now
+from venue_ticketing.catalog.services import (
+    CatalogError,
+    busy_window,
+    db_now,
+    shift_sales_times,
+)
 from venue_ticketing.events.services import emit
 from venue_ticketing.payments import refunds
 from venue_ticketing.payments.models import Refund
@@ -328,11 +333,10 @@ def _apply_date(occurrence: Occurrence, starts_at: datetime, ends_at: datetime) 
     """
     shift = starts_at - occurrence.starts_at
     occurrence.starts_at, occurrence.ends_at = starts_at, ends_at
-    # Sales times keep their distance from the start.
-    occurrence.public_sales_open_at += shift
-    occurrence.sales_close_at += shift
-    if occurrence.staff_sales_open_at:
-        occurrence.staff_sales_open_at += shift
+    try:
+        shift_sales_times(occurrence, shift)
+    except CatalogError as error:
+        raise BookingError("sales_times", str(error)) from error
     occurrence.status = Occurrence.PUBLISHED
     occurrence.busy_until = busy_window(occurrence)[1]
     try:

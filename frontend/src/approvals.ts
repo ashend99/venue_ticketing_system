@@ -10,6 +10,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'refund.create': 'Refund',
   'occurrence.cancel': 'Cancel a showing or an event',
   'occurrence.postpone': 'Postpone a showing',
+  'event.delete': 'Delete a published event',
   'order.complimentary': 'Give free tickets',
   'order.discount': 'Change the price on a sale',
   'reservation.create': 'Reserve seats',

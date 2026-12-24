@@ -3,6 +3,7 @@
 from datetime import datetime, time
 from typing import Any, cast
 
+from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
@@ -122,7 +123,8 @@ def event_data(event: Event, staff: bool = False) -> dict[str, Any]:
         "name": event.name,
         "description": event.description,
         "image_url": event.image_url,
-        "schedule_mode": event.schedule_mode,
+        "sales_open_at": event.sales_open_at,
+        "removed_at": event.removed_at,
         "default_layout_id": str(event.default_layout_id) if event.default_layout_id else None,
         "tiers": [_tier(t, settings) for t in event.tiers.all()],
         "section_prices": _section_prices(event),
@@ -183,8 +185,7 @@ class EventInput(serializers.Serializer[Any]):
     description = serializers.CharField(required=False, allow_blank=True)
     image_url = serializers.URLField(required=False, allow_blank=True)
     layout = serializers.PrimaryKeyRelatedField(queryset=Layout.objects.all(), required=False)
-    schedule_mode = serializers.ChoiceField(choices=[Event.SINGLE, Event.MULTIPLE], required=False)
-    sales_open_days_before = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    sales_open_at = serializers.DateTimeField(required=False)
 
 
 class EventListView(APIView):
@@ -194,7 +195,7 @@ class EventListView(APIView):
 
     @extend_schema(operation_id="admin_events_list", responses=OpenApiTypes.OBJECT)
     def get(self, request: Request) -> Response:
-        """Every event, drafts included.
+        """Every event, drafts included. ``?removed=1`` lists the removed ones instead.
 
         Args:
             request: The incoming DRF request.
@@ -202,7 +203,9 @@ class EventListView(APIView):
         Returns:
             A list of every event.
         """
-        return Response([event_data(e, staff=True) for e in Event.objects.all()])
+        removed = request.query_params.get("removed") == "1"
+        events = Event.objects.filter(removed_at__isnull=not removed)
+        return Response([event_data(e, staff=True) for e in events])
 
     @extend_schema(request=EventInput, responses={201: OpenApiTypes.OBJECT})
     def post(self, request: Request) -> Response:
@@ -219,11 +222,8 @@ class EventListView(APIView):
         v = dict(data.validated_data)
         name = v.pop("name", "")
         layout = v.pop("layout", None)
-        mode = v.pop("schedule_mode", Event.SINGLE)
         event, error = guarded(
-            lambda: services.create_event(
-                cast(User, request.user), name, layout=layout, schedule_mode=mode, **v
-            ),
+            lambda: services.create_event(cast(User, request.user), name, layout=layout, **v),
             (CatalogError,),
         )
         return error or Response(event_data(cast(Event, event), True), status=201)
@@ -266,18 +266,19 @@ class EventDetailView(APIView):
         data.is_valid(raise_exception=True)
         v = data.validated_data
 
+        @transaction.atomic
         def change() -> Event:
             """Apply the requested changes to the event inside one transaction.
 
             Returns:
                 The changed event.
             """
-            if "schedule_mode" in v:
-                services.set_schedule_mode(event, v["schedule_mode"])
-            for field in ("name", "description", "image_url", "sales_open_days_before"):
+            for field in ("name", "description", "image_url"):
                 if field in v:
                     setattr(event, field, v[field])
             event.save()
+            if "sales_open_at" in v:
+                services.set_sales_opening(cast(User, request.user), event, v["sales_open_at"])
             return event
 
         result, error = guarded(change, (CatalogError,))
@@ -599,6 +600,29 @@ class PublishAllView(APIView):
             return not_found()
         drafts = event.occurrences.filter(status=Occurrence.DRAFT).values_list("pk", flat=True)
         return Response(services.publish_many(drafts, cast(User, request.user)))
+
+
+class DraftsView(APIView):
+    """Clear the draft dates of an event."""
+
+    permission_classes = [has_action("event.manage")]
+
+    @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
+    def delete(self, request: Request, event_id: str) -> Response:
+        """Delete every draft date; published dates stay.
+
+        Args:
+            request: The incoming DRF request.
+            event_id: Primary key of the event, taken from the URL.
+
+        Returns:
+            The number deleted and the number that had to be kept.
+        """
+        event = Event.objects.filter(pk=event_id).first()
+        if event is None:
+            return not_found()
+        deleted, kept = services.delete_drafts(event, cast(User, request.user))
+        return Response({"deleted": deleted, "kept": kept})
 
 
 class OccurrenceChangeInput(serializers.Serializer[Any]):

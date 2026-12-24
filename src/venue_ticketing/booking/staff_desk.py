@@ -113,6 +113,8 @@ class ShowingsView(StaffView):
             Occurrence.objects.filter(
                 status__in=[Occurrence.PUBLISHED, Occurrence.PAUSED], ends_at__gte=now
             )
+            # A removed event's showings may still happen, but nothing more is sold.
+            .exclude(event__removed_at__isnull=False)
             .select_related("event", "room__location")
             .order_by("starts_at")[:100]
         )

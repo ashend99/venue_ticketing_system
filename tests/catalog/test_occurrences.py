@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from django.db import connection
+from django.db.models import ProtectedError
 from django.utils import timezone
 
 from tests.accounts.factories import make_user
@@ -21,7 +22,6 @@ from tests.catalog.helpers import (
 from venue_ticketing.audit.models import AuditEntry
 from venue_ticketing.catalog import services
 from venue_ticketing.catalog.models import (
-    Event,
     Occurrence,
     OccurrencePrice,
     OccurrenceSeat,
@@ -128,18 +128,7 @@ def test_an_occurrence_can_override_a_tier_price_before_publishing_only() -> Non
         services.set_price_override(None, draft, foreign, 1)
 
 
-# ---- single and multiple dates ----------------------------------------------------------------
-
-
-def test_a_single_date_event_takes_one_date_until_switched() -> None:
-    event = make_event(make_layout())
-    services.create_occurrence(None, event, START, START + 2 * HOUR)
-    with pytest.raises(CatalogError, match="one date"):
-        services.create_occurrence(None, event, START + DAY, START + DAY + 2 * HOUR)
-    services.set_schedule_mode(event, Event.MULTIPLE)
-    services.create_occurrence(None, event, START + DAY, START + DAY + 2 * HOUR)
-    with pytest.raises(CatalogError, match="several dates"):
-        services.set_schedule_mode(event, Event.SINGLE)
+# ---- creating dates ----------------------------------------------------------------------------
 
 
 def test_occurrence_creation_checks() -> None:
@@ -157,10 +146,10 @@ def test_occurrence_creation_checks() -> None:
         make_occurrence(event, staff_sales_open_at=START - DAY)
 
 
-def test_default_sales_times_follow_the_event_rule() -> None:
+def test_default_sales_times_follow_the_event_opening() -> None:
     layout = make_layout()
     event = services.create_event(
-        None, "Gala", layout=layout, sales_open_days_before=14, use_templates=False
+        None, "Gala", layout=layout, sales_open_at=START - 14 * DAY, use_templates=False
     )
     occurrence = services.create_occurrence(None, event, START, START + 2 * HOUR)
     assert occurrence.public_sales_open_at == START - 14 * DAY
@@ -517,8 +506,6 @@ def test_bulk_scheduling_creates_drafts_in_the_tenants_time_zone() -> None:
     assert made[0].starts_at == datetime(2030, 3, 1, 4, 30, tzinfo=UTC)  # 10:00 in UTC+5:30
     assert made[0].ends_at - made[0].starts_at == timedelta(minutes=90)
     assert all(o.status == Occurrence.DRAFT for o in made)
-    event.refresh_from_db()
-    assert event.schedule_mode == Event.MULTIPLE
     with pytest.raises(CatalogError, match="longer than zero"):
         services.bulk_schedule(None, event, days, [time(10, 0)], 0)
 
@@ -550,3 +537,79 @@ def test_a_start_in_the_past_says_so_instead_of_a_sales_time_error() -> None:
 
     with pytest.raises(CatalogError, match="start must be in the future"):
         services.create_occurrence(None, event, past, past + timedelta(hours=2))
+
+
+def test_the_sales_opening_applies_to_upcoming_dates_even_when_published() -> None:
+    event = make_event(make_layout())
+    draft = make_occurrence(event, START)
+    live = publish(event, START + DAY)
+    early = make_occurrence(event, START + 2 * DAY, staff_sales_open_at=START - 30 * DAY)
+    past = make_occurrence(event, START + 3 * DAY)
+    Occurrence.objects.filter(pk=past.pk).update(
+        starts_at=timezone.now() - DAY, ends_at=timezone.now()
+    )
+    opens = START - 10 * DAY
+
+    services.set_sales_opening(None, event, opens)
+
+    for occurrence in (draft, live, early):
+        occurrence.refresh_from_db()
+        assert occurrence.public_sales_open_at == opens
+    assert early.staff_sales_open_at == START - 30 * DAY
+    past.refresh_from_db()
+    assert past.public_sales_open_at != opens
+    with pytest.raises(CatalogError, match="before the date starts"):
+        services.set_sales_opening(None, event, START)
+    event.refresh_from_db()
+    assert event.sales_open_at == opens
+
+
+def test_a_chosen_opening_stays_when_a_date_moves() -> None:
+    event = make_event(make_layout())
+    draft = make_occurrence(event, START, staff_sales_open_at=START - 8 * DAY)
+    services.set_sales_opening(None, event, START - 10 * DAY)
+    draft.refresh_from_db()
+    assert draft.staff_sales_open_at == START - 10 * DAY
+
+    moved = services.reschedule_occurrence(draft, START + DAY, START + DAY + 2 * HOUR)
+
+    assert moved.public_sales_open_at == START - 10 * DAY
+    assert moved.sales_close_at == START + DAY
+    with pytest.raises(CatalogError, match="before the date starts"):
+        services.reschedule_occurrence(draft, START - 11 * DAY, START - 11 * DAY + HOUR)
+
+
+def test_sales_cannot_open_after_an_early_close() -> None:
+    event = make_event(make_layout())
+    with pytest.raises(CatalogError, match="before they close"):
+        make_occurrence(
+            event, START, public_sales_open_at=START - DAY, sales_close_at=START - 2 * DAY
+        )
+
+
+def test_without_a_chosen_opening_it_moves_with_the_date() -> None:
+    event = make_event(make_layout())
+    draft = make_occurrence(event, START, public_sales_open_at=START - 3 * DAY)
+
+    moved = services.reschedule_occurrence(draft, START + DAY, START + DAY + 2 * HOUR)
+
+    assert moved.public_sales_open_at == START - 2 * DAY
+    assert moved.staff_sales_open_at is None
+
+
+def test_clearing_drafts_keeps_published_dates(monkeypatch: pytest.MonkeyPatch) -> None:
+    event = make_event(make_layout())
+    make_occurrence(event, START)
+    make_occurrence(event, START + DAY)
+    live = publish(event, START + 2 * DAY)
+
+    assert services.delete_drafts(event) == (2, 0)
+    assert list(event.occurrences.all()) == [live]
+
+    make_occurrence(event, START)
+
+    def refuse(*args: object) -> None:
+        raise ProtectedError("in use", set())
+
+    monkeypatch.setattr(services, "delete_occurrence", refuse)
+    assert services.delete_drafts(event) == (0, 1)

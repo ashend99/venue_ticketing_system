@@ -1,5 +1,6 @@
 """Events, price tiers and occurrences (one showing at a date and time)."""
 
+from django.conf import settings
 from django.contrib.postgres.constraints import ExclusionConstraint
 from django.contrib.postgres.fields import DateTimeRangeField, RangeBoundary, RangeOperators
 from django.db import models
@@ -19,22 +20,24 @@ class TsTzRange(Func):
 class Event(BaseModel):
     """What is being shown. Each date and time is an occurrence."""
 
-    SINGLE = "single"
-    MULTIPLE = "multiple"
-    MODES = [(SINGLE, "Single date"), (MULTIPLE, "Multiple dates and times")]
-
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     image_url = models.URLField(blank=True)
-    schedule_mode = models.CharField(max_length=10, choices=MODES, default=SINGLE)
     default_room = models.ForeignKey(
         Room, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )
     default_layout = models.ForeignKey(
         Layout, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )
-    # Default sales rule: public sales open this many days before the start (blank = at once).
-    sales_open_days_before = models.PositiveIntegerField(null=True, blank=True)
+    # When sales open for this event's dates (blank = as soon as a date is published).
+    sales_open_at = models.DateTimeField(null=True, blank=True)
+    # A published event is never erased: it is marked removed so orders and reports stay traceable.
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    # Showings cancelled by the removal whose refunds the background job has still to make.
+    refunds_pending = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["name"]

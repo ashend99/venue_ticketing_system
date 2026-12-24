@@ -892,6 +892,21 @@ table:has(tbody:empty) {
   display: block;
 }
 
+.date-summary {
+  margin: 0 0 8px;
+}
+
+/* Radio choices with a line of explanation under each */
+.dialog fieldset.stacked label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 2px 8px;
+}
+.dialog fieldset.stacked small {
+  grid-column: 2;
+}
+
 /* Popup dialog */
 .overlay {
   position: fixed;
@@ -1101,6 +1116,11 @@ pre.terms {
   transform: translateY(-2px);
   box-shadow: 0 8px 24px rgb(16 24 40 / 14%);
 }
+/* Coming soon: shown, but not something to click */
+.event-card.soon:hover {
+  transform: none;
+  box-shadow: var(--shadow);
+}
 .event-card a {
   display: block;
   color: inherit;
@@ -1128,10 +1148,10 @@ pre.terms {
   margin: 0 0 4px;
   font-size: 1.1rem;
 }
-.event-card-when {
+.event-card-opens {
   margin: 0 0 8px;
-  color: var(--muted);
   font-size: 0.85rem;
+  font-weight: 600;
 }
 .event-card-text {
   margin: 0 0 12px;

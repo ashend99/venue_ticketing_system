@@ -84,6 +84,7 @@ export function ConfirmDialog({
   confirmLabel = 'Yes, delete',
   cancelLabel = 'Keep it',
   tone = 'danger',
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }: {
@@ -93,6 +94,8 @@ export function ConfirmDialog({
   cancelLabel?: string
   /** "danger" for things that destroy; "primary" for ordinary confirmations. */
   tone?: 'danger' | 'primary'
+  /** True until the user has given everything the action needs. */
+  confirmDisabled?: boolean
   onConfirm: () => void
   onCancel: () => void
 }) {
@@ -109,6 +112,7 @@ export function ConfirmDialog({
           <button
             type="button"
             className={tone === 'danger' ? 'danger' : undefined}
+            disabled={confirmDisabled}
             onClick={onConfirm}
           >
             {confirmLabel}

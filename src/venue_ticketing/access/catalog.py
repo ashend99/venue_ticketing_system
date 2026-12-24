@@ -61,6 +61,7 @@ _ROWS = [
     ("seat.block", "Block or release seats", "Seats", True, _N, _A, _A),
     ("occurrence.open_staff_sales", "Open staff sales early", "Showings", True, _N, _A, _A),
     ("occurrence.cancel", "Cancel a showing or an event", "Showings", True, _X, _N, _A),
+    ("event.delete", "Delete a published event", "Showings", True, _X, _N, _A),
     ("occurrence.postpone", "Postpone a showing", "Showings", True, _X, _N, _A),
     ("ticket.admit_manual", "Admit by hand with a reason", "Entry", False, _A, _A, _A),
     ("scanner.manage", "Manage scanner devices", "Entry", False, _X, _A, _A),

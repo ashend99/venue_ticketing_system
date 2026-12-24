@@ -50,7 +50,6 @@ def test_a_tenant_sets_up_a_room_a_layout_and_an_event_with_several_dates_and_pu
     )
 
     # Several dates, in bulk, then publish each.
-    owner.patch(f"{A}/events/{event['id']}", {"schedule_mode": "multiple"}, format="json")
     bulk = owner.post(
         f"{A}/events/{event['id']}/bulk-schedule",
         {

@@ -356,10 +356,17 @@ r = Room.objects.get(name="Hall 1")
 1. **New event** (button, top right; shown when the form is hidden): name `Demo Concert`, choose the
    room and layout → **Create event**. You land on the event's page. Note the address `#/events/<id>`.
 2. On the event page: **Prices → Add a price** `Student`, 30.00. Then **Change** it to 35 → **Save price**.
-3. **Dates → Add the first date**: start in a few days, end 2 hours later → **Add date**. Try **Change
-   time**, then **Save time** (or **Cancel**).
+3. **Dates**: a line at the top shows the first and last date and how many showings there are. The
+   add boxes are blank and, once there are dates, sit behind **Add more dates**.
+   **Add dates**: start in a few days, end 2 hours later → **Add date**. The row shows
+   "Sales open …". Try **Change time**, then **Save time** (or **Cancel**). **Show dates** / **Hide
+   dates** opens and closes the list; it starts closed when there are more than 5 dates.
+**Clear drafts** (beside the list heading) removes every draft date at once, after asking;
+   published dates stay.
 4. **Add another date**, then **Delete** it (drafts only; a confirm box appears).
-5. **Details**: add a description and **Save details**.
+5. **Details**: add a description, set **Sales open on** to a later time and **Save details**. Every
+   upcoming date shows the new opening, published ones too (buyers see them but cannot book yet).
+   Set it back to now afterwards. A time after a date starts is refused.
 6. Press **← Back to events**, then open the event again from the table.
 
 7. **Price by section** (panel on the event page): tick one or more prices for each section, for
@@ -387,10 +394,11 @@ r = Room.objects.get(name="Hall 1")
 | Add / change / delete a default price | `POST /admin/price-templates`, `PATCH` / `DELETE /admin/tiers/<id>` | `PriceTemplateView`, `TierDetailView` → `services.add_tier` / `change_tier_price` / `delete_tier` (refused while a section or a published date uses it) |
 | Add a price | `POST /admin/events/<id>/tiers` | `TierCreateView` → `services.add_tier` |
 | Change a price | `PATCH /admin/tiers/<id>` | `TierDetailView` → `services.change_tier_price` (new seats use the new price; sold ones keep theirs) |
-| Add date | `POST /admin/events/<id>/occurrences` | `OccurrenceCreateView` → `services.create_occurrence` (default sales times, clash warnings) |
+| Add date | `POST /admin/events/<id>/occurrences` | `OccurrenceCreateView` → `services.create_occurrence` (opens at the event's sales opening, clash warnings) |
 | Change time | `PATCH /admin/occurrences/<id>` | `OccurrenceDetailView.patch` → `services.reschedule_occurrence` |
+| Clear drafts | `DELETE /admin/events/<id>/drafts` | `DraftsView` → `services.delete_drafts` |
 | Delete (draft) | `DELETE /admin/occurrences/<id>` | `OccurrenceDetailView.delete` → `services.delete_occurrence` |
-| Save details | `PATCH /admin/events/<id>` | `EventDetailView.patch` (description, image, one/many dates) |
+| Save details | `PATCH /admin/events/<id>` | `EventDetailView.patch` (description, image; sales opening → `services.set_sales_opening`) |
 | Save section prices | `PUT /admin/events/<id>/section-prices` | `SectionPriceView` → `services.assign_sections` (a list per section; `SectionTier.sort_order`, first = default) |
 | Seat picker prices | `GET /occurrences/<id>/prices`; `POST /holds` with `tiers: {seat: priceId}` | `PricesView`, `booking/services.py` `create_hold` → `_priced` (stored on `HoldItem.tier`, copied to `OrderItem.tier_name`) |
 
@@ -408,6 +416,15 @@ e.occurrences.values_list("starts_at", "status")
 
 **Read the code:** `catalog/services.py` (`create_event`, `add_tier`, `create_occurrence`),
 `catalog/models.py`. Tests: `tests/catalog/`, `frontend/src/Catalog.test.tsx`, `Navigation.test.tsx`.
+
+---
+
+**Deleting a published event** (try it on a throwaway event with a sold ticket)
+On the Events list press **Delete**. Choose what happens to sold tickets (**Cancel and refund
+everyone**, **Cancel, refund later** or **Keep the tickets**), type the event name and press
+**Delete event**. The event leaves the website and the list; **Show removed events** still shows it,
+and orders and reports are kept. A manager is asked to get the owner's approval first.
+Behind it: `GET`/`POST /admin/events/<id>/removal` → `booking/removal.py` (action `event.delete`).
 
 ---
 

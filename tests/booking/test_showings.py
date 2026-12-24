@@ -543,3 +543,15 @@ def test_the_two_background_tasks_run_their_work() -> None:
     plan = showings.announce_postponement(other.pk, make_user("owner"), Postponement.KEEP)
     assert tasks.send_postponement_notices(str(plan.pk)) == 1
     assert tasks.run_cancellation(str(other.pk), str(plan.pk)) == 0
+
+
+def test_a_new_date_before_sales_open_is_refused() -> None:
+    occurrence = on_sale_occurrence()
+    catalog.set_sales_opening(None, occurrence.event, datetime.now(UTC) + timedelta(days=5))
+    showings.announce_postponement(occurrence.pk, make_user("owner"), Postponement.KEEP)
+    start, end = later(2)
+
+    with pytest.raises(BookingError) as error:
+        showings.set_new_date(occurrence.pk, make_user("owner"), start, end)
+
+    assert error.value.code == "sales_times"

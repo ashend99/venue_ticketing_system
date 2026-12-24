@@ -214,40 +214,79 @@ def price_options(occurrence: Occurrence) -> dict[Any, list[dict[str, Any]]]:
     return result
 
 
-@transaction.atomic
-def set_schedule_mode(event: Event, mode: str) -> Event:
-    """Switch between single and multiple dates. Back to single only with one occurrence.
-
-    Args:
-        event: The event concerned.
-        mode: Either "single" or "multiple".
-
-    Returns:
-        The event after the change.
-    """
-    if mode == Event.SINGLE and event.occurrences.exclude(status=Occurrence.CANCELLED).count() > 1:
-        raise CatalogError("This event has several dates. Remove them before going back to one.")
-    event.schedule_mode = mode
-    event.save(update_fields=["schedule_mode", "updated_at"])
-    return event
-
-
-# ---- occurrences ------------------------------------------------------------------------------
-
-
 def _default_sales_times(event: Event, starts_at: datetime) -> tuple[datetime, datetime]:
-    """Work out default sales times for a new showing.
+    """Sales times for a new showing, from the event's sales opening.
 
     Args:
-        event: The event, whose "open N days before" rule is used.
+        event: The event, whose sales opening is used.
         starts_at: Start time of the showing.
 
     Returns:
-        The default public open time and close time.
+        The public open time and the close time (closing defaults to the start time).
     """
-    days = event.sales_open_days_before
-    opens = starts_at - timedelta(days=days) if days is not None else timezone.now()
-    return min(opens, starts_at), starts_at  # closing defaults to the start time
+    return event.sales_open_at or min(timezone.now(), starts_at), starts_at
+
+
+def shift_sales_times(occurrence: Occurrence, shift: timedelta) -> None:
+    """Move a showing's sales times after its date moved. The caller saves.
+
+    Closing stays the same distance from the start. A sales opening chosen for the event stays
+    where it is; without one, opening moves with the date.
+
+    Args:
+        occurrence: The showing, already carrying its new start time.
+        shift: How far the start moved.
+    """
+    occurrence.sales_close_at += shift
+    opens = occurrence.event.sales_open_at
+    if opens is None:
+        occurrence.public_sales_open_at += shift
+        if occurrence.staff_sales_open_at:
+            occurrence.staff_sales_open_at += shift
+        return
+    occurrence.public_sales_open_at = opens
+    if occurrence.staff_sales_open_at:
+        occurrence.staff_sales_open_at = min(occurrence.staff_sales_open_at, opens)
+    check_sales_times(
+        occurrence.starts_at, opens, occurrence.sales_close_at, occurrence.staff_sales_open_at
+    )
+
+
+@transaction.atomic
+def set_sales_opening(user: User | None, event: Event, opens: datetime) -> None:
+    """Choose when sales open for an event and apply it to its upcoming dates.
+
+    Draft, published and paused dates that have not started change, including ones already on
+    sale. Sold tickets are not affected.
+
+    Args:
+        user: The staff user making the change (recorded in the audit log); None for system
+            work.
+        event: The event concerned.
+        opens: When the public can start buying.
+
+    Raises:
+        CatalogError: When an upcoming date starts before, or stops selling before, that time.
+    """
+    upcoming = event.occurrences.select_for_update().filter(
+        status__in=[Occurrence.DRAFT, Occurrence.PUBLISHED, Occurrence.PAUSED],
+        starts_at__gt=timezone.now(),
+    )
+    for occurrence in upcoming:
+        staff = occurrence.staff_sales_open_at
+        # Staff may still sell early, but never later than the public.
+        occurrence.staff_sales_open_at = min(staff, opens) if staff else None
+        occurrence.public_sales_open_at = opens
+        check_sales_times(
+            occurrence.starts_at,
+            opens,
+            occurrence.sales_close_at,
+            occurrence.staff_sales_open_at,
+        )
+        occurrence.save(update_fields=["public_sales_open_at", "staff_sales_open_at", "updated_at"])
+    event.sales_open_at = opens
+    event.save(update_fields=["sales_open_at", "updated_at"])
+    record(user, "event.sales_opening_set", f"Set when sales open for {event.name}", event)
 
 
 def check_sales_times(
@@ -264,6 +303,8 @@ def check_sales_times(
         close: When sales stop.
         staff_open: When staff may start selling, or None.
     """
+    if public_open >= starts_at:
+        raise CatalogError("Sales must open before the date starts.")
     if not public_open < close:
         raise CatalogError("Sales must open before they close.")
     if close > starts_at:
@@ -300,27 +341,20 @@ def create_occurrence(
     Returns:
         The new draft showing.
     """
+    if event.removed_at is not None:
+        raise CatalogError("This event was removed.")
     layout = layout or event.default_layout
     if layout is None:
         raise CatalogError("Choose a layout for this date and time.")
     if ends_at <= starts_at:
         raise CatalogError("A showing must end after it starts.")
-    if (
-        public_sales_open_at is None
-        and event.sales_open_days_before is None
-        and starts_at <= timezone.now()
-    ):
+    if public_sales_open_at is None and event.sales_open_at is None and starts_at <= timezone.now():
         # Sales would open "now", which is not before the start, so say what is really wrong.
         raise CatalogError("The start must be in the future.")
     default_open, default_close = _default_sales_times(event, starts_at)
     opens = public_sales_open_at or default_open
     close = sales_close_at or default_close
     check_sales_times(starts_at, opens, close, staff_sales_open_at)
-    if (
-        event.schedule_mode == Event.SINGLE
-        and event.occurrences.exclude(status=Occurrence.CANCELLED).exists()
-    ):
-        raise CatalogError("This event has one date. Switch it to several dates first.")
     occurrence = Occurrence.objects.create(
         event=event,
         room=layout.room,
@@ -551,6 +585,8 @@ def set_paused(occurrence: Occurrence, paused: bool, user: User | None = None) -
     wanted = Occurrence.PAUSED if paused else Occurrence.PUBLISHED
     if occurrence.status not in (Occurrence.PUBLISHED, Occurrence.PAUSED):
         raise CatalogError("Only a published date can be paused or resumed.")
+    if not paused and occurrence.event.removed_at is not None:
+        raise CatalogError("This event was removed, so its sales cannot resume.")
     if occurrence.status != wanted:
         occurrence.status = wanted
         occurrence.save(update_fields=["status", "updated_at"])
@@ -588,13 +624,9 @@ def reschedule_occurrence(
         raise CatalogError(
             "Seats are already sold or held, so the time must be changed by postponing."
         )
-    # Keep the sales window the same distance from the start.
     shift = starts_at - occurrence.starts_at
     occurrence.starts_at, occurrence.ends_at = starts_at, ends_at
-    occurrence.public_sales_open_at += shift
-    occurrence.sales_close_at += shift
-    if occurrence.staff_sales_open_at:
-        occurrence.staff_sales_open_at += shift
+    shift_sales_times(occurrence, shift)
     if occurrence.status in (Occurrence.PUBLISHED, Occurrence.PAUSED):
         occurrence.busy_until = busy_window(occurrence)[1]
     try:
@@ -730,6 +762,30 @@ def delete_occurrence(occurrence: Occurrence, user: User | None = None) -> None:
 
 
 @transaction.atomic
+def delete_drafts(event: Event, user: User | None = None) -> tuple[int, int]:
+    """Delete every draft date of an event. Published and paused dates are not touched.
+
+    A draft that was on sale before may still have old records pointing at it; it is kept.
+
+    Args:
+        event: The event concerned.
+        user: The staff user making the change (recorded in the audit log); None for system
+            work.
+
+    Returns:
+        How many drafts were deleted, and how many had to be kept.
+    """
+    deleted = kept = 0
+    for occurrence in event.occurrences.filter(status=Occurrence.DRAFT):
+        try:
+            delete_occurrence(occurrence, user)
+            deleted += 1
+        except ProtectedError:
+            kept += 1
+    return deleted, kept
+
+
+@transaction.atomic
 def delete_event(event: Event, user: User | None = None) -> None:
     """Delete an event with its prices and draft dates.
 
@@ -786,8 +842,6 @@ def bulk_schedule(
     zone = ZoneInfo(zone_name or TenantSettings.load().time_zone)
     made = []
     with transaction.atomic():
-        if event.schedule_mode == Event.SINGLE:
-            event = set_schedule_mode(event, Event.MULTIPLE)
         for day in days:
             for at in start_times:
                 start = datetime.combine(day, at, tzinfo=zone)
@@ -930,5 +984,6 @@ def visible_events() -> Any:
         A queryset of events buyers may see.
     """
     return Event.objects.filter(
-        Q(occurrences__status=Occurrence.PUBLISHED) | Q(occurrences__status=Occurrence.PAUSED)
+        Q(occurrences__status=Occurrence.PUBLISHED) | Q(occurrences__status=Occurrence.PAUSED),
+        removed_at__isnull=True,
     ).distinct()

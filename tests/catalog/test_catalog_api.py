@@ -56,7 +56,7 @@ def test_an_event_can_be_created_changed_and_listed_with_prices_shown_in_the_ten
             "name": "Gala",
             "layout": str(layout.pk),
             "description": "Night out",
-            "sales_open_days_before": 14,
+            "sales_open_at": "2030-01-01T09:00:00Z",
         },
         format="json",
     )
@@ -67,6 +67,10 @@ def test_an_event_can_be_created_changed_and_listed_with_prices_shown_in_the_ten
     assert body["default_layout_id"] == str(layout.pk)
     changed = client.patch(f"{A}/events/{body['id']}", {"description": "New text"}, format="json")
     assert changed.json()["description"] == "New text"
+    opened = client.patch(
+        f"{A}/events/{body['id']}", {"sales_open_at": "2030-01-02T09:00:00Z"}, format="json"
+    )
+    assert opened.json()["sales_open_at"].startswith("2030-01-02")
     assert client.get(f"{A}/events/{body['id']}").json()["name"] == "Gala"
     assert len(client.get(f"{A}/events").json()) == 1
     assert client.post(f"{A}/events", {"name": " "}, format="json").status_code == 400
@@ -178,17 +182,6 @@ def test_dates_can_be_added_scheduled_in_bulk_moved_and_deleted() -> None:
         first.json()["problems"] == [] or first.json()["problems"]
     )  # problems are listed for drafts
 
-    again = client.post(
-        f"{A}/events/{event.pk}/occurrences",
-        {
-            "starts_at": _iso(START + timedelta(days=1)),
-            "ends_at": _iso(START + timedelta(days=1, hours=2)),
-        },
-        format="json",
-    )
-    assert again.status_code == 400  # a single-date event takes one date
-
-    client.patch(f"{A}/events/{event.pk}", {"schedule_mode": "multiple"}, format="json")
     bulk = client.post(
         f"{A}/events/{event.pk}/bulk-schedule",
         {
@@ -217,14 +210,6 @@ def test_dates_can_be_added_scheduled_in_bulk_moved_and_deleted() -> None:
     assert moved.json()["id"] == first.json()["id"]
     assert client.delete(f"{A}/occurrences/{first.json()['id']}").status_code == 204
     assert Occurrence.objects.filter(pk=first.json()["id"]).count() == 0
-
-
-def test_changing_to_single_with_several_dates_is_refused() -> None:
-    event = make_event(make_layout())
-    make_occurrence(event, START)
-    make_occurrence(event, START + timedelta(days=1))
-    response = _client().patch(f"{A}/events/{event.pk}", {"schedule_mode": "single"}, format="json")
-    assert response.status_code == 400
 
 
 def test_publish_pause_resume_and_unpublish() -> None:
@@ -361,3 +346,13 @@ def test_a_price_used_by_a_published_date_cannot_be_deleted() -> None:
 
     assert response.status_code == 400
     assert "published date" in response.json()["detail"]
+
+
+def test_draft_dates_can_be_cleared_together() -> None:
+    event = make_event(make_layout())
+    make_occurrence(event, START)
+    client = _client()
+
+    assert client.delete(f"{A}/events/{event.pk}/drafts").json() == {"deleted": 1, "kept": 0}
+    missing = "00000000-0000-0000-0000-000000000000"
+    assert client.delete(f"{A}/events/{missing}/drafts").status_code == 404

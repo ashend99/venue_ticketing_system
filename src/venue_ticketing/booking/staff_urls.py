@@ -31,6 +31,7 @@ urlpatterns = [
     path("refunds", staff_cancel.RefundQueueView.as_view()),
     path("refunds/<uuid:refund_id>/retry", staff_cancel.RefundRetryView.as_view()),
     path("refunds/<uuid:refund_id>/mark-done", staff_cancel.RefundMarkDoneView.as_view()),
+    path("events/<uuid:event_id>/removal", staff_cancel.EventRemovalView.as_view()),
     path("events/<uuid:event_id>/cancel", staff_cancel.EventCancelAdminView.as_view()),
     path(
         "occurrences/<uuid:occurrence_id>/cancel", staff_cancel.OccurrenceCancelAdminView.as_view()

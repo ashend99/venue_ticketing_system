@@ -1,17 +1,9 @@
 import { useEffect, useState } from 'react'
 
 import { api } from '../api'
-import { formatDateTime, SALE_STATUS_LABEL } from '../format'
+import { formatDateTime, SALE_STATUS_LABEL, salesOpening } from '../format'
 import type { EventInfo } from '../types'
 import { useDisplaySettings } from '../useDisplaySettings'
-
-/** What the card says about when an event happens: the next date, and how many more follow. */
-function whenText(event: EventInfo, zone: string): string {
-  const dates = [...event.occurrences].sort((a, b) => a.starts_at.localeCompare(b.starts_at))
-  if (dates.length === 0) return ''
-  const more = dates.length - 1
-  return `${formatDateTime(dates[0].starts_at, zone)}${more > 0 ? ` and ${more} more ${more === 1 ? 'date' : 'dates'}` : ''}`
-}
 
 /** The cheapest price, for "From Rs. 20.00". Empty when the event has no price yet. */
 function fromPrice(event: EventInfo): string {
@@ -50,30 +42,43 @@ export default function HomePage() {
       {events && events.length > 0 && (
         <ul className="event-cards">
           {events.map((event) => {
-            const status = cardStatus(event)
+            // Nothing to book yet: the card only announces the event and cannot be opened.
+            const opening = salesOpening(event)
+            const status = opening ? SALE_STATUS_LABEL.coming_soon : cardStatus(event)
             const price = fromPrice(event)
-            return (
-              <li key={event.id} className="event-card">
-                <a href={`/site/events/${event.id}`} aria-label={event.name}>
-                  {event.image_url ? (
-                    <img src={event.image_url} alt="" loading="lazy" />
-                  ) : (
-                    <div className="event-card-art" aria-hidden="true">
-                      {event.name.slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
-                  <div className="event-card-body">
-                    <h2>{event.name}</h2>
-                    <p className="event-card-when">{whenText(event, zone)}</p>
-                    {event.description && <p className="event-card-text">{event.description}</p>}
-                    <p className="event-card-foot">
-                      {status && (
-                        <span className={status === 'On sale' ? 'tag good' : 'tag'}>{status}</span>
-                      )}
-                      {price && <span className="event-card-price">From {price}</span>}
-                    </p>
+            const content = (
+              <>
+                {event.image_url ? (
+                  <img src={event.image_url} alt="" loading="lazy" />
+                ) : (
+                  <div className="event-card-art" aria-hidden="true">
+                    {event.name.slice(0, 1).toUpperCase()}
                   </div>
-                </a>
+                )}
+                <div className="event-card-body">
+                  <h2>{event.name}</h2>
+                  {event.description && <p className="event-card-text">{event.description}</p>}
+                  {opening && (
+                    <p className="event-card-opens">Sales open {formatDateTime(opening, zone)}</p>
+                  )}
+                  <p className="event-card-foot">
+                    {status && (
+                      <span className={status === 'On sale' ? 'tag good' : 'tag'}>{status}</span>
+                    )}
+                    {price && <span className="event-card-price">From {price}</span>}
+                  </p>
+                </div>
+              </>
+            )
+            return (
+              <li key={event.id} className={opening ? 'event-card soon' : 'event-card'}>
+                {opening ? (
+                  content
+                ) : (
+                  <a href={`/site/events/${event.id}`} aria-label={event.name}>
+                    {content}
+                  </a>
+                )}
               </li>
             )
           })}

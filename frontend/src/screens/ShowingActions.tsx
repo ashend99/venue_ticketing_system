@@ -81,16 +81,18 @@ export default function ShowingActions({
 
   return (
     <div>
-      {live && mayCancel && (
-        <button type="button" onClick={() => setOpen(open === 'cancel' ? '' : 'cancel')}>
-          Cancel this date
-        </button>
-      )}
-      {live && mayPostpone && (
-        <button type="button" onClick={() => setOpen(open === 'postpone' ? '' : 'postpone')}>
-          Postpone
-        </button>
-      )}
+      <div className="form-actions">
+        {live && mayCancel && (
+          <button type="button" onClick={() => setOpen(open === 'cancel' ? '' : 'cancel')}>
+            Cancel this date
+          </button>
+        )}
+        {live && mayPostpone && (
+          <button type="button" onClick={() => setOpen(open === 'postpone' ? '' : 'postpone')}>
+            Postpone
+          </button>
+        )}
+      </div>
 
       {open === 'cancel' && (
         <div role="group" aria-label="Cancel this date">
