@@ -214,7 +214,7 @@ def test_a_late_payment_with_no_seats_is_a_purchase_error_refund() -> None:
     assert refund.route == Refund.PURCHASE_ERROR
     assert refund.status == Refund.SUCCEEDED
     # A second notice for the same payment finds nothing left to give back.
-    again = refunds.refund_purchase_error(payment, "repeat")
+    again = refunds.save_purchase_error(payment, "repeat")
     assert again == []
     assert Refund.objects.count() == 1
     order.refresh_from_db()

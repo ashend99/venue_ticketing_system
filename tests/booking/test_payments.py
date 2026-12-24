@@ -12,7 +12,7 @@ from venue_ticketing.booking import services
 from venue_ticketing.booking.models import Order
 from venue_ticketing.catalog.models import OccurrenceSeat
 from venue_ticketing.payments import services as payments
-from venue_ticketing.payments.models import Payment, PaymentEvent
+from venue_ticketing.payments.models import Payment, PaymentEvent, Refund
 from venue_ticketing.payments.providers import (
     FAILED,
     SUCCEEDED,
@@ -116,6 +116,16 @@ def test_an_amount_mismatch_sells_nothing() -> None:
     order.refresh_from_db()
     assert order.status == Order.PENDING
     assert not Ticket.objects.exists()
+    # What was really taken is recorded and sent back; the buyer can still pay properly.
+    payment.refresh_from_db()
+    (refund,) = Refund.objects.all()
+    assert (refund.amount_minor, refund.status) == (1, Refund.SUCCEEDED)
+    assert payment.status == Payment.REFUNDED
+    assert send(payment, amount=2).json()["result"] == "amount_mismatch"
+    assert Refund.objects.count() == 1
+    payments.start_checkout(order.pk, "https://shop/return")
+    second = order.payments.exclude(pk=payment.pk).get()
+    assert send(second).json()["result"] == services.PAID_NOW
 
 
 def test_a_failed_payment_marks_the_attempt_and_allows_a_retry() -> None:
@@ -130,7 +140,12 @@ def test_a_failed_payment_marks_the_attempt_and_allows_a_retry() -> None:
 def test_unknown_sessions_and_other_events_are_ignored() -> None:
     _, payment = started()
     headers, body = fake().make_webhook("nope", 1, "USD")
-    assert payments.handle_event(fake().verify_webhook(headers, body), "fake") == "unknown_session"
+    response = api().post(
+        "/api/v1/payments/webhook", data=body, content_type="application/json", headers=headers
+    )
+    # Not accepted and not remembered, so the provider sends it again.
+    assert response.status_code == 404
+    assert not PaymentEvent.objects.exists()
     assert send(payment, kind="payment.pending").json()["result"] == "ignored"
 
 
@@ -232,3 +247,52 @@ def test_the_fake_pay_page_can_fail_and_is_off_in_production() -> None:
 def test_the_configured_provider_is_the_fake_one() -> None:
     assert get_provider().name == "fake"
     assert json.loads(fake().make_webhook("s", 1, "USD")[1])["session_id"] == "s"
+
+
+def test_a_failure_while_finalising_leaves_the_notice_to_be_processed_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order, payment = started()
+    headers, body = notification(payment)
+    event = fake().verify_webhook(headers, body)
+
+    def fail(*args: Any) -> str:
+        raise RuntimeError("the database went away")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(services, "finalise_paid_order", fail)
+        with pytest.raises(RuntimeError):
+            payments.handle_event(event, "fake")
+    payment.refresh_from_db()
+    assert payment.status == Payment.CREATED
+    assert not PaymentEvent.objects.exists()
+
+    # The provider sends the same notice again, and this time the buyer gets the tickets.
+    assert payments.handle_event(event, "fake") == services.PAID_NOW
+    order.refresh_from_db()
+    assert order.status == Order.PAID
+    assert Ticket.objects.count() == 2
+    assert payments.handle_event(event, "fake") == "duplicate"
+
+
+def test_a_second_payment_for_a_paid_order_is_returned_in_full() -> None:
+    order, first = started()
+    payments.start_checkout(order.pk, "https://shop/return")
+    second = order.payments.exclude(pk=first.pk).get()
+    assert send(first).json()["result"] == services.PAID_NOW
+    # The provider may report the same payment again under a new ID: nothing to give back.
+    assert send(first).json()["result"] == services.ALREADY_PAID
+    assert not Refund.objects.exists()
+
+    assert send(second).json()["result"] == "extra_payment"
+
+    (refund,) = Refund.objects.all()
+    assert refund.payment_id == second.pk
+    assert (refund.amount_minor, refund.status) == (second.amount_minor, Refund.SUCCEEDED)
+    first.refresh_from_db()
+    second.refresh_from_db()
+    order.refresh_from_db()
+    assert (first.status, second.status) == (Payment.SUCCEEDED, Payment.REFUNDED)
+    assert order.status == Order.PAID
+    assert not order.items.filter(refunded_minor__gt=0).exists()
+    assert Ticket.objects.filter(status=Ticket.VALID).count() == 2

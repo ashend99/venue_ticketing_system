@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from .models import Payment
 from .providers import FAILED, SUCCEEDED, FakeProvider, InvalidSignatureError, get_provider
-from .services import handle_event
+from .services import UNKNOWN_SESSION, handle_event
 
 
 class WebhookView(APIView):
@@ -29,7 +29,8 @@ class WebhookView(APIView):
             request: The incoming DRF request holding the raw body and signature header.
 
         Returns:
-            200 for a processed or repeated event, 400 for a bad signature.
+            200 for a processed or repeated event, 400 for a bad signature, 404 for a session
+            not known here (so the provider sends it again).
         """
         provider = get_provider()
         headers = dict(request.headers.items())
@@ -37,7 +38,8 @@ class WebhookView(APIView):
             event = provider.verify_webhook(headers, request.body)
         except InvalidSignatureError:
             return Response({"detail": "Invalid signature."}, status=400)
-        return Response({"result": handle_event(event, provider.name)})
+        result = handle_event(event, provider.name)
+        return Response({"result": result}, status=404 if result == UNKNOWN_SESSION else 200)
 
 
 class FakePayView(APIView):

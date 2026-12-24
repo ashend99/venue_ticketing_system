@@ -403,3 +403,19 @@ def test_a_swap_fails_cleanly_if_the_ticket_was_used_meanwhile() -> None:
     assert corrections.complete_paid_change(change.pk) == corrections.SEAT_GONE
     item.refresh_from_db()
     assert item.seat_key == "B1"
+
+
+def test_a_second_payment_for_one_seat_change_is_returned() -> None:
+    order, _, change = waiting_change()
+    payments.start_change_checkout(change.pk, "x")
+    payments.start_change_checkout(change.pk, "x")
+    results = []
+    for payment in change.payments.order_by("created_at"):
+        headers, body = fake().make_webhook(
+            payment.session_id, payment.amount_minor, payment.currency_code
+        )
+        results.append(payments.handle_event(fake().verify_webhook(headers, body), "fake"))
+    assert results == [corrections.COMPLETED, "extra_payment"]
+    refund = order.refunds.get()
+    assert refund.payment.seat_change_id == change.pk
+    assert (refund.amount_minor, refund.status) == (2000, refund.SUCCEEDED)

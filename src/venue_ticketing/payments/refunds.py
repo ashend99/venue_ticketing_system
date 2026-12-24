@@ -92,6 +92,7 @@ def create_refunds(
     reason: str = "",
     seat_keys: Iterable[str] = (),
     approval_id: UUID | None = None,
+    payment_id: UUID | None = None,
 ) -> list[Refund]:
     """Save the refunds for an amount, split over the order's payments. Calls no provider.
 
@@ -107,6 +108,7 @@ def create_refunds(
         reason: Why the money goes back.
         seat_keys: Seats the refund is for (may be empty).
         approval_id: ID of the approval spent for this refund, or None.
+        payment_id: Take the money from this payment only, or None to use the oldest first.
 
     Returns:
         The refund rows saved, one per payment drawn on.
@@ -121,6 +123,8 @@ def create_refunds(
         .filter(order=order, status__in=[Payment.SUCCEEDED, Payment.REFUNDED])
         .order_by("created_at", "id")
     )
+    if payment_id is not None:
+        payments = [p for p in payments if p.pk == payment_id]
     if amount_minor > sum(p.amount_minor - _taken(p) for p in payments):
         raise BookingError(
             "refund_exceeds_paid", "That is more than is left to refund on this order.", status=409
@@ -257,25 +261,28 @@ def retry_due() -> int:
     return len(ids)
 
 
-def refund_purchase_error(payment: Payment, reason: str) -> list[Refund]:
-    """Give back a payment that bought nothing (no seat left, or an extra payment). Automatic.
+def save_purchase_error(payment: Payment, reason: str) -> list[Refund]:
+    """Record that a payment which bought nothing is to be given back. Calls no provider.
 
     Args:
         payment: The payment (provider-collected money) concerned.
         reason: Why the money goes back.
 
     Returns:
-        The refunds saved and sent.
+        The refunds saved, still to be sent; empty when the money was already given back.
     """
     try:
-        made = create_refunds(
-            payment.order_id, payment.amount_minor, Refund.PURCHASE_ERROR, reason=reason
+        # From this very payment: the one that bought the order must stay as it is.
+        return create_refunds(
+            payment.order_id,
+            payment.amount_minor,
+            Refund.PURCHASE_ERROR,
+            reason=reason,
+            payment_id=payment.pk,
         )
     except BookingError:
         # Already refunded by an earlier notification: nothing more to give back.
         return []
-    process_all(made)
-    return made
 
 
 # ---- the staff queue --------------------------------------------------------------------------
