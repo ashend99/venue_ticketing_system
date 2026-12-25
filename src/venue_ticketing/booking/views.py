@@ -32,6 +32,7 @@ from venue_ticketing.catalog.services import (
 )
 from venue_ticketing.core.models import TenantSettings
 from venue_ticketing.payments import services as payments
+from venue_ticketing.payments.models import Refund
 from venue_ticketing.tickets.models import Ticket
 from venue_ticketing.tickets.render import order_pdf, qr_svg
 
@@ -447,6 +448,28 @@ def _postponement_data(order: Order, tenant: TenantSettings) -> dict[str, Any] |
     }
 
 
+def _refunded_data(order: Order, tenant: TenantSettings) -> dict[str, Any]:
+    """What has gone back to the buyer, and what is still on its way.
+
+    Args:
+        order: The order being described.
+        tenant: The tenant settings, used to format money.
+
+    Returns:
+        ``returned_display`` and ``pending_display``, each None when there is no such money.
+    """
+    returned = pending = 0
+    for refund in Refund.objects.filter(order=order):
+        if refund.status in (Refund.SUCCEEDED, Refund.MANUAL):
+            returned += refund.amount_minor
+        else:  # waiting, being retried, or waiting for staff
+            pending += refund.amount_minor
+    return {
+        "returned_display": tenant.format_amount(returned) if returned else None,
+        "pending_display": tenant.format_amount(pending) if pending else None,
+    }
+
+
 def order_data(order: Order, with_tickets: bool = True) -> dict[str, Any]:
     """An order as the buyer sees it. Tickets (and their codes) only once it is paid.
 
@@ -488,6 +511,7 @@ def order_data(order: Order, with_tickets: bool = True) -> dict[str, Any]:
         ],
         "tickets": [],
         "cancellation": _cancellation_data(order, tenant),
+        "refunded": _refunded_data(order, tenant),
         "postponement": _postponement_data(order, tenant),
     }
     if with_tickets and order.status == Order.PAID:

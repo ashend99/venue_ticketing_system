@@ -364,7 +364,7 @@ def test_more_emails_skip_a_desk_order_with_no_address() -> None:
     emails.send_code(order, "cancel", "123456")
     emails.notify_showing_cancelled(order)
     emails.notify_postponed(PostponementNotice(order=order))
-    emails.notify_email_corrected(order, None, "tok")
+    emails.notify_email_corrected(order, None)
     # Only the corrected address would hear anything, and it has been given none: no old mail.
     assert all("123456" not in m.body for m in mail.outbox)
     assert len(mail.outbox) <= 1

@@ -262,6 +262,7 @@ export interface OrderInfo {
     refund_display: string
     cutoff_at: string | null
   }
+  refunded: { returned_display: string | null; pending_display: string | null }
   postponement: {
     option: 'keep' | 'keep_refund' | 'start_over'
     old_starts_at: string

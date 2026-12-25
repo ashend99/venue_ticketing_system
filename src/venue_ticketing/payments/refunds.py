@@ -19,6 +19,7 @@ from venue_ticketing.audit.services import record
 from venue_ticketing.booking import emails
 from venue_ticketing.booking.models import Order, OrderItem
 from venue_ticketing.booking.services import BookingError
+from venue_ticketing.core.models import TenantSettings
 from venue_ticketing.events.services import emit
 
 from .models import Payment, Refund
@@ -227,10 +228,28 @@ def process_refund(refund_id: UUID) -> str:
             update_fields=["status", "attempts", "last_error", "provider_reference", "updated_at"]
         )
         _settle(refund)
+        _note_paid_back(refund)
         emit("order.refunded", {"order_id": str(refund.order_id), "refund_id": str(refund.pk)})
     order = Order.objects.select_related("contact").get(pk=refund.order_id)
     emails.notify_refunded(order, refund.amount_minor)
     return Refund.SUCCEEDED
+
+
+def _note_paid_back(refund: Refund) -> None:
+    """Write down that money went back, in the audit log and the server log.
+
+    Call inside the transaction that marks the refund succeeded.
+
+    Args:
+        refund: The refund the provider has just accepted.
+    """
+    reference = refund.order.reference
+    amount = TenantSettings.load().format_amount(refund.amount_minor)
+    record(None, "refund.succeeded", f"Order {reference}: {amount} returned to the buyer", refund)
+    logger.info(
+        "refund succeeded",
+        extra={"refund_id": str(refund.pk), "order_reference": reference, "amount": amount},
+    )
 
 
 def process_all(refunds: Iterable[Refund]) -> list[str]:

@@ -1,19 +1,18 @@
 """The confirmation email."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.core.mail import EmailMessage, send_mail
-from django.db import transaction
 from django.utils import timezone
 
 from venue_ticketing.catalog.models import Reservation
 from venue_ticketing.core.models import TenantSettings
 from venue_ticketing.core.timeutils import to_tenant_time
-from venue_ticketing.events.models import OutboxEvent
 from venue_ticketing.tickets.render import order_pdf
 
 from .models import Order, PostponementNotice
+from .services import emailed_link_token
 
 
 def _address(order: Order) -> str | None:
@@ -28,16 +27,17 @@ def _address(order: Order) -> str | None:
     return order.contact.email if order.contact is not None else None
 
 
-def send_confirmation(order: Order, link: str | None = None) -> None:
+def send_confirmation(order: Order) -> None:
     """Email the tickets as a PDF, with a link to the order page.
 
-    ``link`` is the order link; it cannot be rebuilt from the stored hash, so a resend that has no
-    token mails only the PDF and the reference.
+    The link line offers cancelling only when this order can be cancelled on the site. The refund
+    terms are not repeated here: the order page shows them as they stand when it is opened.
 
     Args:
         order: The order being described or acted on.
-        link: Order-page link included in the email.
     """
+    from .flows import site_cancel_quote  # imported here: flows imports payments, which imports us
+
     to = _address(order)
     if to is None:  # a desk sale with no email: nothing to send
         return
@@ -49,8 +49,10 @@ def send_confirmation(order: Order, link: str | None = None) -> None:
         f"Order reference: {order.reference}",
         f"Total: {tenant.format_amount(order.total_minor)}",
     ]
-    if link:
-        lines.append(f"Your order page: {link}")
+    purpose = "view your tickets"
+    if site_cancel_quote(order).available:
+        purpose += " or cancel your order"
+    lines += ["", f"To {purpose}, please use this link:", order_link(order)]
     message = EmailMessage(
         subject=f"Your tickets for {order.occurrence.event.name}",
         body="\n".join(lines),
@@ -62,59 +64,67 @@ def send_confirmation(order: Order, link: str | None = None) -> None:
     Order.objects.filter(pk=order.pk).update(confirmation_sent_at=timezone.now())
 
 
-def on_order_paid(event: OutboxEvent) -> None:
-    """Outbox handler: send the confirmation once the sale is safely committed.
+def deliver_confirmation(order_id: str) -> None:
+    """Send an order's confirmation, unless there is nothing left to send.
+
+    Safe to call again: a confirmation that already went out is not repeated.
 
     Args:
-        event: The outbox event announcing the paid order.
+        order_id: Primary key of the order, as text.
     """
     order = (
         Order.objects.select_related("contact", "occurrence__event", "occurrence__room__location")
-        .filter(pk=event.payload["order_id"])
+        .filter(pk=order_id)
         .first()
     )
-    if order is not None and order.confirmation_sent_at is None:
+    if order is not None and order.status == Order.PAID and order.confirmation_sent_at is None:
         send_confirmation(order)
 
 
-def send_missing_confirmations() -> int:
-    """Find paid orders whose email never went out and send it. Returns how many were sent.
+def unsent_confirmations(now: datetime | None = None) -> list[str]:
+    """Find paid orders whose confirmation failed or never ran.
+
+    Orders paid very recently are left alone, because their own job may still be retrying.
+    Showings more than a day old are left out, so a bad address is not retried for ever.
+
+    Args:
+        now: The current time; passed in by tests, otherwise read from the clock.
 
     Returns:
-        Number of emails sent.
+        Primary keys of the orders, as text.
     """
-    sent = 0
-    for order in Order.objects.filter(
-        status=Order.PAID, confirmation_sent_at__isnull=True, contact__isnull=False
-    ).select_related("contact", "occurrence__event", "occurrence__room__location"):
-        with transaction.atomic():
-            send_confirmation(order)
-        sent += 1
-    return sent
+    now = now or timezone.now()
+    found = Order.objects.filter(
+        status=Order.PAID,
+        confirmation_sent_at__isnull=True,
+        contact__isnull=False,
+        paid_at__lte=now - timedelta(minutes=settings.CONFIRMATION_SWEEP_AFTER_MINUTES),
+        occurrence__starts_at__gte=now - timedelta(days=1),
+    ).values_list("pk", flat=True)
+    return [str(pk) for pk in found]
 
 
-def order_link(order: Order, token: str) -> str:
+def order_link(order: Order) -> str:
     """The address that opens one order without signing in.
 
     Args:
         order: The order to link to.
-        token: The order's access token.
 
     Returns:
-        The order-page URL with the token.
+        The order-page URL with its secret.
     """
+    token = emailed_link_token(order)
     return f"{settings.PUBLIC_BASE_URL}/site/orders/{order.pk}?token={token}"
 
 
-def notify_email_corrected(order: Order, old_email: str | None, token: str) -> None:
+def notify_email_corrected(order: Order, old_email: str | None) -> None:
     """Send the new codes and link to the corrected address, and tell the old address.
 
     Args:
         order: The order being described or acted on.
         old_email: The email the order had before, or None when it had none (a desk sale).
-        token: The new access token for the corrected order.
     """
-    send_confirmation(order, order_link(order, token))
+    send_confirmation(order)
     if old_email is None:
         return  # an order that had no email has nobody to tell
     tenant = TenantSettings.load()
@@ -137,18 +147,6 @@ def notify_seat_changed(order: Order) -> None:
         order: The order being described or acted on.
     """
     send_confirmation(order)
-
-
-def _page(order: Order) -> str:
-    """Build the plain order-page address.
-
-    Args:
-        order: The order being described or acted on.
-
-    Returns:
-        The order-page URL without a token.
-    """
-    return f"{settings.PUBLIC_BASE_URL}/site/orders/{order.pk}"
 
 
 def send_code(order: Order, purpose: str, code: str) -> None:
@@ -184,7 +182,8 @@ def notify_cancelled(order: Order) -> None:
         subject=f"Your order {order.reference} was cancelled",
         message=(
             f"The tickets of order {order.reference} for {order.occurrence.event.name} "
-            "were cancelled and no longer work."
+            "were cancelled and no longer work.\n\n"
+            f"To view your order, please use this link:\n{order_link(order)}"
         ),
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=[to],
@@ -206,7 +205,8 @@ def notify_showing_cancelled(order: Order) -> None:
         message=(
             f"We are sorry: the showing in order {order.reference} was cancelled and its "
             f"tickets no longer work. Contact {tenant.support_email or tenant.tenant_name} "
-            "about your refund."
+            "about your refund.\n\n"
+            f"To view your order, please use this link:\n{order_link(order)}"
         ),
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=[to],
@@ -228,7 +228,8 @@ def notify_refunded(order: Order, amount_minor: int) -> None:
         subject=f"Refund for order {order.reference}",
         message=(
             f"We returned {tenant.format_amount(amount_minor)} for order {order.reference}. "
-            "It can take a few days to show on your statement."
+            "It can take a few days to show on your statement.\n\n"
+            f"To view your order, please use this link:\n{order_link(order)}"
         ),
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=[to],
@@ -260,13 +261,14 @@ def notify_postponed(notice: PostponementNotice) -> None:
         until = to_tenant_time(plan.refund_until, tenant.time_zone)
         lines.append(
             f"Your tickets stay valid. If you cannot come, you can ask for {plan.refund_percent}% "
-            f"back until {until:%d %b %Y, %H:%M} on your order page: {_page(order)}"
+            f"back until {until:%d %b %Y, %H:%M} on your order page."
         )
     else:
         lines.append("Your tickets were cancelled and refunded in full. You can book again.")
     lines.append("Your old PDF still scans but shows the old date: use the updated tickets.")
     if plan.message:
         lines.append(plan.message)
+    lines += ["", "To view your order, please use this link:", order_link(order)]
     send_mail(
         subject=f"{name} was postponed",
         message="\n".join(lines),

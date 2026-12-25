@@ -84,6 +84,15 @@ export default function OrderPage({ orderId, token }: { orderId: string; token: 
       {order.status === 'cancelled' && (
         <p role="status">This order was cancelled. Its tickets no longer work.</p>
       )}
+      {order.refunded.returned_display && (
+        <p role="status">
+          {order.refunded.returned_display} was refunded to you. Card refunds can take a few days to
+          show on your statement.
+        </p>
+      )}
+      {order.refunded.pending_display && (
+        <p role="status">Your refund of {order.refunded.pending_display} is being processed.</p>
+      )}
       {order.postponement && (
         <section aria-label="Postponement">
           <h2>This date was postponed</h2>
@@ -106,20 +115,6 @@ export default function OrderPage({ orderId, token }: { orderId: string; token: 
           confirmPath={`/orders/${orderId}/postponement-refund${query}`}
           confirmLabel="Take the refund"
           onDone={() => void reloadWith('Your refund is on its way.')}
-        />
-      )}
-      {order.status === 'paid' && order.cancellation.available && (
-        <CodeConfirm
-          heading="Cancel my order"
-          intro={`Cancelling gives you ${order.cancellation.refund_display} back (${order.cancellation.percent}%). ${
-            order.cancellation.cutoff_at
-              ? `You can cancel until ${formatDateTime(order.cancellation.cutoff_at, zone)}.`
-              : ''
-          }`}
-          sendPath={`/orders/${orderId}/cancel-code${query}`}
-          confirmPath={`/orders/${orderId}/cancel${query}`}
-          confirmLabel="Cancel my order"
-          onDone={() => void reloadWith('Your order was cancelled.')}
         />
       )}
       {order.status === 'expired' && (
@@ -151,6 +146,22 @@ export default function OrderPage({ orderId, token }: { orderId: string; token: 
         </>
       )}
       <p>Total: {order.total_display}</p>
+      {order.status === 'paid' && order.cancellation.available && (
+        <div className="order-cancel">
+          <CodeConfirm
+            heading="Cancel my order"
+            intro={`Cancelling gives you ${order.cancellation.refund_display} back (${order.cancellation.percent}%). ${
+              order.cancellation.cutoff_at
+                ? `You can cancel until ${formatDateTime(order.cancellation.cutoff_at, zone)}.`
+                : ''
+            }`}
+            sendPath={`/orders/${orderId}/cancel-code${query}`}
+            confirmPath={`/orders/${orderId}/cancel${query}`}
+            confirmLabel="Cancel my order"
+            onDone={() => void reloadWith('Your order was cancelled.')}
+          />
+        </div>
+      )}
       {note && <p role="status">{note}</p>}
     </div>
   )

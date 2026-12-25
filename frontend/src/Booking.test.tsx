@@ -353,6 +353,7 @@ function orderRoutes(status: string, extra: Record<string, unknown> = {}) {
       refund_display: '',
       cutoff_at: null,
     },
+    refunded: { returned_display: null, pending_display: null },
     postponement: null,
     ...extra,
   }
@@ -508,6 +509,7 @@ describe('cancelling and postponements', () => {
       [`GET /orders/${ORDER}?token=tok`]: () => ({
         json: orderRoutes(cancelled ? 'cancelled' : 'paid', {
           cancellation: cancelled ? { ...OPEN_CANCEL, available: false } : OPEN_CANCEL,
+          refunded: { returned_display: cancelled ? 'Rs. 25.00' : null, pending_display: null },
         })[`GET /orders/${ORDER}?token=tok`]().json,
       }),
       [`POST /orders/${ORDER}/cancel-code?token=tok`]: () => ({ json: { status: 'sent' } }),
@@ -527,7 +529,22 @@ describe('cancelling and postponements', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel my order' }))
     expect(await screen.findByText('Your order was cancelled.')).toBeInTheDocument()
     expect(screen.getByText(/This order was cancelled/)).toBeInTheDocument()
+    expect(screen.getByText(/Rs. 25.00 was refunded to you/)).toBeInTheDocument()
     expect(calls.find((c) => c.key.includes('/cancel?'))?.body).toEqual({ code: '123456' })
+  })
+
+  it('says when a refund is still being processed', async () => {
+    window.history.pushState({}, '', `/site/orders/${ORDER}?token=tok`)
+    mockApi({
+      ...display,
+      ...orderRoutes('cancelled', {
+        refunded: { returned_display: null, pending_display: 'Rs. 25.00' },
+      }),
+    })
+    render(<App />)
+    expect(
+      await screen.findByText('Your refund of Rs. 25.00 is being processed.'),
+    ).toBeInTheDocument()
   })
 
   it('shows the server message when the code is wrong', async () => {

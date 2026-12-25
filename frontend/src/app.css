@@ -1469,3 +1469,9 @@ button.preview-seat.left-out {
   border: 1px dashed var(--muted);
   opacity: 0.6;
 }
+
+/* Cancelling sits below the tickets, set apart so it is not taken for part of them. */
+.order-cancel {
+  border-top: 1px solid var(--line);
+  margin-top: 1.5rem;
+}

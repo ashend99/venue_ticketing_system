@@ -9,11 +9,13 @@ import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 from django.db import connection, transaction
 from django.db.models import Q
+from django.utils.crypto import salted_hmac
 
 from venue_ticketing.accounts.models import User
 from venue_ticketing.catalog.models import Occurrence, OccurrenceSeat
@@ -62,6 +64,23 @@ def hash_token(token: str) -> str:
         The hex SHA-256 digest of the token.
     """
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def emailed_link_token(order: Order) -> str:
+    """The secret in the order link that emails carry.
+
+    It is worked out from the server's secret key instead of being stored, so any later email can
+    build the same link again. It changes when the order's stored link hash changes, which is what
+    kills the old links after a buyer's email is corrected.
+
+    Args:
+        order: The order the link opens.
+
+    Returns:
+        A signature only this server can produce.
+    """
+    value = f"{order.pk}:{order.link_token_hash}"
+    return salted_hmac("order-link", value, algorithm="sha256").hexdigest()
 
 
 def _set_lock_timeout() -> None:
@@ -463,9 +482,22 @@ ALREADY_PAID = "already_paid"
 SEATS_GONE = "seats_gone"
 
 
+def _queue_confirmation(order_id: str) -> None:
+    """Start the ticket email job for a paid order.
+
+    Args:
+        order_id: Primary key of the order, as text.
+    """
+    from . import tasks  # imported here because the tasks module imports this one
+
+    tasks.queue_confirmation(order_id)
+
+
 @transaction.atomic
 def finalise_paid_order(order_id: UUID, now: datetime | None = None) -> str:
     """Mark an order paid and its seats sold, create tickets, and write the ``order.paid`` event.
+
+    The ticket email is queued once the sale has committed.
 
     Late-payment rule: if the seats are still held by this order, or are free and in service, they
     are sold even if the hold technically expired. Otherwise nothing is sold and the caller refunds
@@ -539,6 +571,8 @@ def finalise_paid_order(order_id: UUID, now: datetime | None = None) -> str:
             "channel": order.channel,
         },
     )
+    # robust: the sale is already committed, so an email problem must not fail the request.
+    transaction.on_commit(partial(_queue_confirmation, str(order.pk)), robust=True)
     return PAID_NOW
 
 

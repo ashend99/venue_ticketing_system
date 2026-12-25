@@ -165,7 +165,7 @@ uv run python manage.py shell -c "from venue_ticketing.events.services import pu
 uv run python manage.py shell -c "from venue_ticketing.booking.tasks import expire; print(expire())"
 ```
 
-The first delivers outbox events (ticket emails, notices). The second expires old holds and unpaid
+The first delivers outbox events. The second expires old holds and unpaid
 orders. In production Celery Beat runs these on a timer (`settings/base.py`, `CELERY_BEAT_SCHEDULE`).
 
 **Known gaps you will meet**
@@ -500,7 +500,7 @@ fake payment page press **Pay**.
 | Start payment | `POST /orders/<id>/checkout` | `OrderCheckoutView` → `payments/services.py` `start_checkout` → `payments/providers.py` `FakeProvider` returns a `checkout_url` |
 | Pay | `POST /payments/fake/<session>/pay` | `payments/views.py` `FakePayView` → `payments.services.handle_event` → `booking.services.finalise_paid_order` |
 | After payment | | `finalise_paid_order` calls `tickets/services.py` `issue_ticket` (signed with `tickets/signing.py` `sign_ticket`), marks seats sold, emits `order.paid` |
-| Email | (job) | `events.services.publish_pending` hands `order.paid` to `booking/emails.py` `on_order_paid` (registered in `booking/apps.py`); `booking.tasks.send_missing_confirmations` is the safety net |
+| Email | (job) | `booking.services.finalise_paid_order` queues `booking.tasks.send_confirmation` after the commit (retries on failure); `booking.tasks.send_missing_confirmations` is the safety net |
 
 **Check the backend**
 ```python
@@ -537,18 +537,18 @@ Needs a confirmed layout in a room with the Auditorium model (section 3).
 
 **Screens:** terminal, `MyTicketsPage.tsx`.
 
-**Do** Run the jobs (section 0). Read the email in the backend terminal. Open `/my-tickets`, enter the
+**Do** Read the email in the backend terminal (it is sent as soon as the order is paid). Open `/my-tickets`, enter the
 buyer email, **Email me a link**.
 
 **Expect**
-- [ ] The ticket email with the order link is in the terminal.
+- [ ] The ticket email, with the PDF attached and a link to the order page, is in the terminal.
 - [ ] The find-my-tickets link is in the terminal and works for about 30 minutes.
 - [ ] An email with no orders gets the same neutral answer (no way to learn who has tickets).
 
 **Behind the scenes:** `POST /my-tickets/email-link` → `booking/views.py` `MyTicketsEmailLinkView`
 (creates a `TicketListLink` holding only a hash of the token; `booking/services.hash_token`) →
 `GET /my-tickets?token=` `MyTicketsView`. Emails print in the terminal because dev uses the console
-email backend (`settings/dev.py`).
+email backend by default; to send real emails, fill in the Email block of `.env.example` in `.env`.
 
 ---
 

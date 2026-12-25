@@ -1,12 +1,16 @@
 """Background jobs for booking. Each is safe to run twice."""
 
+import logging
 from uuid import UUID
 
 from celery import shared_task
+from kombu.exceptions import OperationalError
 
 from venue_ticketing.catalog.models import Event, Postponement
 
 from . import corrections, emails, removal, reservations, services, showings
+
+logger = logging.getLogger(__name__)
 
 
 @shared_task(name="booking.expire")
@@ -23,14 +27,48 @@ def expire() -> dict[str, int]:
     }
 
 
+# Retries wait about 30 s, 1, 2, 4 and 8 minutes. CONFIRMATION_SWEEP_AFTER_MINUTES must stay
+# longer than that total, or the sweep would queue an order that is still retrying.
+@shared_task(
+    name="booking.send_confirmation",
+    autoretry_for=(Exception,),
+    retry_backoff=30,
+    retry_backoff_max=600,
+    max_retries=5,
+    ignore_result=True,
+)
+def send_confirmation(order_id: str) -> None:
+    """Email one paid order's tickets, retrying if sending fails.
+
+    Args:
+        order_id: Primary key of the order, as text.
+    """
+    emails.deliver_confirmation(order_id)
+
+
+def queue_confirmation(order_id: str) -> None:
+    """Start the confirmation job. If the queue is down, the periodic sweep picks the order up.
+
+    Args:
+        order_id: Primary key of the order, as text.
+    """
+    try:
+        send_confirmation.apply_async(args=[order_id])
+    except OperationalError:
+        logger.error("could not queue a background job", extra={"task": send_confirmation.name})
+
+
 @shared_task(name="booking.send_missing_confirmations")
 def send_missing_confirmations() -> int:
-    """Send confirmation emails that were lost.
+    """Queue again the confirmations that failed or never ran.
 
     Returns:
-        Number of emails sent.
+        Number of orders queued.
     """
-    return emails.send_missing_confirmations()
+    order_ids = emails.unsent_confirmations()
+    for order_id in order_ids:
+        queue_confirmation(order_id)
+    return len(order_ids)
 
 
 @shared_task(name="booking.run_cancellation")

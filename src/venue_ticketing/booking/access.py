@@ -15,8 +15,10 @@ from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework.request import Request
 
+from venue_ticketing.catalog.models import Occurrence, Postponement
+
 from .models import Order
-from .services import BookingError, hash_token
+from .services import BookingError, emailed_link_token, hash_token
 
 GUEST_SALT = "vt.guest"
 LIST_SALT = "vt.list"
@@ -118,6 +120,29 @@ def _token_from(request: Request) -> str:
     return request.headers.get("X-Order-Token") or request.query_params.get("token", "")
 
 
+def _link_still_open(order: Order) -> bool:
+    """Say whether an order link is still within its lifetime.
+
+    A link works until a while after the occurrence. A showing postponed with no new date keeps
+    its links, because the date on record is no longer when it will happen.
+
+    Args:
+        order: The order the link opens.
+
+    Returns:
+        True while the link may be used.
+    """
+    limit = order.occurrence.ends_at + timedelta(days=settings.ORDER_LINK_DAYS_AFTER_EVENT)
+    if timezone.now() <= limit:
+        return True
+    return (
+        order.occurrence.status == Occurrence.POSTPONED
+        and Postponement.objects.filter(
+            occurrence=order.occurrence, new_starts_at__isnull=True
+        ).exists()
+    )
+
+
 def resolve_order(request: Request, order_id: UUID) -> Order:
     """Find an order the caller may use, or raise. Unknown and forbidden look the same.
 
@@ -143,9 +168,14 @@ def resolve_order(request: Request, order_id: UUID) -> Order:
     if email is not None and order.contact is not None and email == order.contact.email:
         return order
     token = _token_from(request)
-    if token and hmac.compare_digest(hash_token(token), order.link_token_hash):
-        # An order link works until a while after the occurrence.
-        limit = order.occurrence.ends_at + timedelta(days=settings.ORDER_LINK_DAYS_AFTER_EVENT)
-        if timezone.now() <= limit:
-            return order
+    # Two secrets open an order: the one given at checkout and the one our emails carry.
+    if (
+        token
+        and (
+            hmac.compare_digest(hash_token(token), order.link_token_hash)
+            or hmac.compare_digest(token.encode(), emailed_link_token(order).encode())
+        )
+        and _link_still_open(order)
+    ):
+        return order
     raise denied

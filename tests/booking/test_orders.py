@@ -1,9 +1,13 @@
 """Orders, finalising, late payments and expiry."""
 
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 from django.core import mail
+from django.utils import timezone
+from kombu.exceptions import OperationalError
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from tests.booking.helpers import guest, hold_seats, on_sale_occurrence, pending_order
 from venue_ticketing.booking import emails, services, tasks
@@ -149,41 +153,60 @@ def test_expiry_frees_unpaid_orders_but_not_paid_ones() -> None:
     assert unpaid.items.get().occurrence_seat.status == OccurrenceSeat.AVAILABLE
 
 
-def test_confirmation_email_has_the_pdf_and_is_sent_once() -> None:
+def test_paying_sends_the_confirmation_with_the_pdf(
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
     order, _ = pending_order()
-    services.finalise_paid_order(order.pk)
-    event = OutboxEvent.objects.get(type="order.paid")
-    emails.on_order_paid(event)
-    emails.on_order_paid(event)
+    with django_capture_on_commit_callbacks(execute=True):
+        services.finalise_paid_order(order.pk)
     assert len(mail.outbox) == 1
     message = mail.outbox[0]
     assert message.to == ["buyer@example.com"]
     assert message.attachments[0][0].endswith(".pdf")
     assert message.attachments[0][1].startswith(b"%PDF")
     assert order.reference in message.body
+    tasks.send_confirmation(str(order.pk))  # running the job again sends nothing more
+    assert len(mail.outbox) == 1
 
 
-def test_an_event_for_a_missing_order_is_ignored() -> None:
-    event = OutboxEvent(
-        type="order.paid", payload={"order_id": "0" * 8 + "-0000-0000-0000-" + "0" * 12}
-    )
-    emails.on_order_paid(event)
+def test_a_job_for_a_missing_order_is_ignored() -> None:
+    tasks.send_confirmation("0" * 8 + "-0000-0000-0000-" + "0" * 12)
     assert not mail.outbox
 
 
-def test_missing_confirmations_are_found_and_sent() -> None:
+def test_a_failing_email_is_retried_and_does_not_undo_the_sale(
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    order, _ = pending_order()
+    failing = mock.patch.object(emails, "send_confirmation", side_effect=OSError("down"))
+    with failing as send, django_capture_on_commit_callbacks(execute=True):
+        services.finalise_paid_order(order.pk)
+    assert send.call_count == 1 + tasks.send_confirmation.max_retries
+    order.refresh_from_db()
+    assert order.status == Order.PAID
+    assert order.confirmation_sent_at is None
+
+
+def test_a_queue_that_is_down_does_not_fail_the_payment(
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    order, _ = pending_order()
+    down = mock.patch.object(
+        tasks.send_confirmation, "apply_async", side_effect=OperationalError("down")
+    )
+    with down, django_capture_on_commit_callbacks(execute=True):
+        assert services.finalise_paid_order(order.pk) == services.PAID_NOW
+    assert not mail.outbox
+
+
+def test_the_sweep_sends_confirmations_that_are_overdue() -> None:
     order, _ = pending_order()
     services.finalise_paid_order(order.pk)
-    assert emails.send_missing_confirmations() == 1
-    assert emails.send_missing_confirmations() == 0
-
-
-def test_a_resend_can_carry_the_order_link() -> None:
-    order, token = pending_order()
-    services.finalise_paid_order(order.pk)
-    order.refresh_from_db()
-    emails.send_confirmation(order, f"https://shop.example/orders/{order.pk}?token={token}")
-    assert token in mail.outbox[0].body
+    assert tasks.send_missing_confirmations() == 0  # its own job may still be retrying
+    Order.objects.filter(pk=order.pk).update(paid_at=timezone.now() - timedelta(hours=1))
+    assert tasks.send_missing_confirmations() == 1
+    assert len(mail.outbox) == 1
+    assert tasks.send_missing_confirmations() == 0
 
 
 def test_background_tasks_run() -> None:

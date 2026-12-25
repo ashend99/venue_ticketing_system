@@ -332,11 +332,11 @@ class ContactAdminView(StaffView):
         user = cast(User, request.user)
         with transaction.atomic():
             authorise(user, "order.correct_email", _text(data.validated_data.get("approval_id")))
-            order, old_email, token = corrections.correct_email(
+            order, old_email, _ = corrections.correct_email(
                 order_id, data.validated_data["email"], user
             )
         order = _order(order.pk)
-        emails.notify_email_corrected(order, old_email, token)
+        emails.notify_email_corrected(order, old_email)
         return Response(staff_order_data(order))
 
 

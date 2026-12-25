@@ -126,7 +126,7 @@ sequenceDiagram
     API->>API: verify signature, ignore repeats, check amount + currency
     alt seats still ours or free
         API->>API: order PAID, seats SOLD, tickets issued, order.paid event saved
-        API->>C: outbox event
+        API->>C: send_confirmation job, queued after the commit
         C->>M: confirmation email with PDF
     else seats gone (late payment)
         API->>API: refund as "purchase error" (flow 06)
@@ -152,9 +152,9 @@ sequenceDiagram
     participant C as Celery beat
     participant M as Email
     API->>API: finalise order: issue one signed ticket per seat (HMAC token)
-    API->>M: confirmation with PDF + order link
+    API->>M: "booking.send_confirmation" once paid, PDF attached, 5 retries
     C->>API: "booking.send_missing_confirmations" every 5 min
-    Note over API,M: Resends any paid order whose email never went out.
+    Note over API,M: Queues again any order still unsent 30 minutes after payment.
 ```
 
 Scanning and entry (Phase 7) are not built.
@@ -422,14 +422,14 @@ sequenceDiagram
 
 | Task | Every | Purpose |
 |---|---|---|
-| `events.publish_pending` | 5 s | Delivers saved outbox events (sends confirmation emails) |
+| `events.publish_pending` | 5 s | Delivers saved outbox events |
 | `booking.expire` | 60 s | Expires holds and unpaid orders |
 | `payments.retry_refunds` | 120 s | Sends or retries refunds that are due |
 | `booking.resume_showing_jobs` | 180 s | Restarts stopped cancellation or notice batches |
-| `booking.send_missing_confirmations` | 300 s | Resends confirmation emails that were lost |
+| `booking.send_missing_confirmations` | 300 s | Queues failed or unfinished confirmation emails again |
 | `booking.expire_reservations` | 300 s | Warns 24 hours before a reservation ends and releases ended ones |
 
-On demand: `booking.run_cancellation`, `booking.send_postponement_notices`.
+On demand: `booking.send_confirmation` (when an order is paid), `booking.run_cancellation`, `booking.send_postponement_notices`.
 
 ## Other endpoints
 

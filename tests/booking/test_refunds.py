@@ -104,6 +104,16 @@ def test_a_double_click_pays_once() -> None:
     assert fake().refund_calls_paid == 1
 
 
+def test_money_going_back_is_written_to_the_audit_log_once() -> None:
+    order, _ = paid_online()
+    refund = refunds.create_refunds(order.pk, 1000, Refund.STAFF)[0]
+    refunds.process_refund(refund.pk)
+    refunds.process_refund(refund.pk)
+    entry = AuditEntry.objects.get(action="refund.succeeded")
+    amount = TenantSettings.load().format_amount(1000)
+    assert entry.summary == f"Order {order.reference}: {amount} returned to the buyer"
+
+
 def test_an_unknown_refund_is_reported_busy() -> None:
     assert refunds.process_refund(uuid4()) == refunds.BUSY
 

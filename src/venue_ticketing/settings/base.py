@@ -81,6 +81,18 @@ ADMIN_BASE_URL = env("ADMIN_BASE_URL", default="http://localhost:5173")
 # Email. Development prints emails to the console; deployments set a real SMTP backend.
 EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="no-reply@example.com")
+# The mail server, used only by the SMTP backend. TLS (usually port 587) and SSL (usually 465)
+# are two ways of encrypting the connection; turn on one of them, never both.
+EMAIL_HOST = env("EMAIL_HOST", default="localhost")
+EMAIL_PORT = env.int("EMAIL_PORT", default=587)
+EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
+EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=True)
+EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", default=False)
+# A mail server that stops answering fails the send (and it is retried) instead of hanging.
+EMAIL_TIMEOUT = 30
+# A paid order still without its confirmation after this long is queued again.
+CONFIRMATION_SWEEP_AFTER_MINUTES = 30
 
 ROOT_URLCONF = "venue_ticketing.urls"
 WSGI_APPLICATION = "venue_ticketing.wsgi.application"

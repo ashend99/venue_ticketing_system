@@ -74,15 +74,15 @@ def test_the_old_order_link_stops_working_after_a_correction(settings) -> None: 
 def test_a_correction_is_audited_and_notifies_both_addresses() -> None:
     order, _ = paid_order()
     user = staff()
-    order, old_email, token = corrections.correct_email(order.pk, "new@example.com", user)
+    order, old_email, _ = corrections.correct_email(order.pk, "new@example.com", user)
     entry = AuditEntry.objects.get(action="order.email_corrected")
     assert entry.actor == user
     assert entry.details == {"from": "buyer@example.com", "to": "new@example.com"}
     mail.outbox.clear()
-    emails.notify_email_corrected(order, old_email, token)
+    emails.notify_email_corrected(order, old_email)
     recipients = {tuple(m.to) for m in mail.outbox}
     assert recipients == {("new@example.com",), ("buyer@example.com",)}
-    assert token in mail.outbox[0].body
+    assert emails.order_link(order) in mail.outbox[0].body
 
 
 def test_a_correction_needs_a_different_email_and_a_paid_order() -> None:
