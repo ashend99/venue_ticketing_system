@@ -39,9 +39,16 @@ dev = [
     "pre-commit>=4.0,<5.0",
 ]
 
-[tool.uv]
-# This is an application, not a library, so there is no package to build or install.
-package = false
+# `uv sync` installs the project in editable mode, so `import venue_ticketing` works from any
+# folder and shell without setting PYTHONPATH. Code changes apply without reinstalling.
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# The package is src/venue_ticketing; its name differs from the project name above.
+module-name = "venue_ticketing"
+module-root = "src"
 
 # ---------------------------------------------------------------------------
 # Ruff: linting, import sorting (isort rules) and formatting in one tool.

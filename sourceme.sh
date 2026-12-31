@@ -9,7 +9,14 @@
 set -e
 
 PROJECT_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PYTHONPATH="$PROJECT_HOME/src:$PYTHONPATH"
+
+# Exported so that every Python program finds the package in src/, not only manage.py and pytest.
+# Windows Python needs a Windows-style path, with ";" between entries.
+if command -v cygpath >/dev/null 2>&1; then
+    export PYTHONPATH="$(cygpath -w "$PROJECT_HOME/src")${PYTHONPATH:+;$PYTHONPATH}"
+else
+    export PYTHONPATH="$PROJECT_HOME/src${PYTHONPATH:+:$PYTHONPATH}"
+fi
 
 export PROJECT_HOME
 echo "PROJECT_HOME: $PROJECT_HOME"
