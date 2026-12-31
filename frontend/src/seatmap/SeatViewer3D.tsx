@@ -15,6 +15,7 @@ import { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { LayoutSeat, ModelInfo } from '../types'
+import { createHouseLights, type HouseLights } from './houseLights'
 import { createFlight } from './seatFlight'
 import { createSeatLight, createSeatTarget, createTakenPlate } from './seatLights'
 import { radiusThatFits } from './stayInside'
@@ -56,6 +57,7 @@ export default function SeatViewer3D({
   const supported = useMemo(() => hasWebGL(), [])
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [inSeat, setInSeat] = useState('')
+  const [dark, setDark] = useState(false)
   // What the scene needs to reach from React callbacks and effects.
   const world = useRef<{
     scene: Scene
@@ -69,6 +71,7 @@ export default function SeatViewer3D({
     plate: Mesh
     plates: Map<string, InstancedMesh>
     lights: Map<string, TransformNode>
+    house: HouseLights
   } | null>(null)
   const toggle = useRef(onToggle)
   toggle.current = onToggle
@@ -185,6 +188,10 @@ export default function SeatViewer3D({
       if (key) toggle.current(key)
     })
 
+    // The screen is at the model's focus point, so its glow comes from that direction.
+    const towardsScreen = new Vector3(...model.view.focus).subtract(new Vector3(...o.target))
+    const house = createHouseLights(scene, light, towardsScreen)
+
     world.current = {
       scene,
       overview,
@@ -195,6 +202,7 @@ export default function SeatViewer3D({
       plate,
       plates: new Map(),
       lights: new Map(),
+      house,
     }
 
     // The mouse wheel zooms the room; without this the page behind scrolls at the same time.
@@ -257,6 +265,10 @@ export default function SeatViewer3D({
       plate?.setEnabled(taken)
     }
   }, [statusByKey, chosen, state])
+
+  useEffect(() => {
+    world.current?.house.setDark(dark)
+  }, [dark, state])
 
   // Leaving the seat view when its seat is dropped.
   const seatToView = chosen[chosen.length - 1]
@@ -332,6 +344,16 @@ export default function SeatViewer3D({
     <div className="viewer3d">
       <canvas ref={canvas} aria-label="3D view of the room" />
       {state === 'loading' && <p className="viewer3d-loading">Loading the 3D view…</p>}
+      {state === 'ready' && (
+        <button
+          type="button"
+          className="viewer3d-lights"
+          aria-pressed={dark}
+          onClick={() => setDark(!dark)}
+        >
+          {dark ? 'Lights on' : 'Lights off'}
+        </button>
+      )}
       <div className="viewer3d-bar">
         {inSeat ? (
           <>

@@ -1419,6 +1419,12 @@ pre.terms {
   touch-action: none;
   outline: none;
 }
+.viewer3d .viewer3d-lights {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  margin: 0;
+}
 .viewer3d-loading {
   position: absolute;
   inset: 0;
