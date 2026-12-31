@@ -1,0 +1,32 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "frontend": { "runtime": "container", "root": "frontend/", "entrypoint": "Dockerfile" },
+    "backend": { "runtime": "container", "root": ".", "entrypoint": "Dockerfile" }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "backend" } },
+    { "source": "/health/(.*)", "destination": { "service": "backend" } },
+    { "source": "/metrics", "destination": { "service": "backend" } },
+    { "source": "/central/metrics", "destination": { "service": "backend" } },
+    { "source": "/(.*)", "destination": { "service": "frontend" } }
+  ],
+  "daemons": {
+    "worker": {
+      "root": ".",
+      "entrypoint": "Dockerfile",
+      "command": [
+        "celery",
+        "-A",
+        "venue_ticketing",
+        "worker",
+        "--beat",
+        "--schedule=/tmp/celerybeat-schedule",
+        "--concurrency=2",
+        "--loglevel=info"
+      ],
+      "instances": { "sin1": 1 },
+      "resources": { "requests": { "memory": "1Gi" } }
+    }
+  }
+}

@@ -29,5 +29,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH="/app/src" \
     DJANGO_SETTINGS_MODULE="venue_ticketing.settings.prod"
 
+# Hosting platforms say which port to listen on through PORT.
+ENV PORT=8000
 EXPOSE 8000
-CMD ["gunicorn", "venue_ticketing.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3"]
+# "exec" hands gunicorn the stop signal, so it finishes running requests before it exits.
+CMD ["sh", "-c", "exec gunicorn venue_ticketing.wsgi:application --bind 0.0.0.0:${PORT} --workers ${WEB_CONCURRENCY:-3}"]

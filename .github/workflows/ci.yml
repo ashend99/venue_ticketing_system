@@ -58,3 +58,11 @@ jobs:
       - run: npm run format:check
       - run: npm run test
       - run: npm run build
+
+  # Deployments build these two images, so a broken Dockerfile is caught here first.
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build .
+      - run: docker build frontend

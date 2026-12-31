@@ -1,0 +1,20 @@
+# Keeps local caches, secrets and private files out of a `vercel` command-line upload.
+.env
+.env.*
+!.env.example
+.venv
+.uv_cache
+.uv_python
+.npm_cache
+.pip_cache
+.pre_commit_cache
+.playwright_browsers
+.corepack
+.cache
+.tmp
+.mypy_cache
+.ruff_cache
+.pytest_cache
+node_modules
+frontend/dist
+testings.txt
