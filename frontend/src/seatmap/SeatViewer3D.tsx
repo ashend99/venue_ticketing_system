@@ -29,6 +29,13 @@ interface Props {
 
 type Status = 'free' | 'taken' | 'yours'
 
+/** Show or hide the parts of a model that would block the view from above. */
+function showCovers(scene: Scene, names: string[] | undefined, visible: boolean) {
+  for (const mesh of scene.meshes) {
+    if (names?.some((name) => mesh.name.startsWith(name))) mesh.setEnabled(visible)
+  }
+}
+
 /** What a seat marker looks like for each state. */
 const COLOURS: Record<Status, Color3> = {
   free: new Color3(0.2, 0.75, 0.45),
@@ -155,6 +162,7 @@ export default function SeatViewer3D({
     ImportMeshAsync(model.url, scene).then(
       () => {
         if (disposed) return
+        showCovers(scene, model.view.overviewHides, scene.activeCamera === seatCamera)
         setState('ready')
       },
       () => !disposed && setState('failed'),
@@ -212,6 +220,7 @@ export default function SeatViewer3D({
     w.seatCamera.attachControl(canvas.current, true)
     // Markers would clutter the view, so they are hidden until the buyer goes back.
     w.markers.forEach((m) => m.setEnabled(false))
+    showCovers(w.scene, model.view.overviewHides, true)
     setInSeat(seatKey)
   }
 
@@ -222,6 +231,7 @@ export default function SeatViewer3D({
     w.scene.activeCamera = w.overview
     w.overview.attachControl(canvas.current, true)
     w.markers.forEach((m) => m.setEnabled(true))
+    showCovers(w.scene, model.view.overviewHides, false)
     setInSeat('')
   }
 
