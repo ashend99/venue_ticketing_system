@@ -672,6 +672,76 @@ describe('cancelling and postponements', () => {
   })
 })
 
+describe('choosing a day', () => {
+  const on = (day: number) => ({
+    ...event.occurrences[0],
+    id: `d${day}`,
+    starts_at: `2030-02-${String(day).padStart(2, '0')}T18:00:00Z`,
+  })
+
+  it('lists the times of one day at a time and pages through the days', async () => {
+    window.history.pushState({}, '', `/site/events/${ID}`)
+    const month = { ...event, occurrences: Array.from({ length: 10 }, (_, i) => on(i + 1)) }
+    mockApi({ ...display, [`GET /events/${ID}`]: () => ({ json: month }) })
+    render(<App />)
+    expect(await screen.findByRole('button', { name: '1 Feb 2030, 18:00' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '2 Feb 2030, 18:00' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /2 February 2030/ }))
+    expect(screen.getByRole('button', { name: '2 Feb 2030, 18:00' })).toBeInTheDocument()
+
+    expect(screen.getByRole('button', { name: 'Earlier days' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Later days' }))
+    expect(screen.getByRole('button', { name: /10 February 2030/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Later days' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier days' }))
+    expect(screen.getByRole('button', { name: /1 February 2030/ })).toBeInTheDocument()
+  })
+})
+
+describe('moving between the two steps', () => {
+  const second = { ...event.occurrences[0], id: 'o2', starts_at: '2030-02-02T18:00:00Z' }
+  const twoDates = {
+    ...bookingRoutes,
+    [`GET /events/${ID}`]: () => ({
+      json: { ...event, occurrences: [...event.occurrences, second] },
+    }),
+  }
+
+  it('opens the seats after a time is chosen, and goes back', async () => {
+    window.history.pushState({}, '', `/site/events/${ID}`)
+    mockApi(twoDates)
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Choose seats' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '1 Feb 2030, 18:00' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose seats' }))
+    expect(window.location.search).toBe('?showing=o1')
+    expect(await screen.findByRole('button', { name: 'Seat A1' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Change day or time/ }))
+    expect(window.location.search).toBe('')
+    expect(screen.getByRole('button', { name: '1 Feb 2030, 18:00' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+  })
+
+  it('opens on the seats after a refresh, and follows the back button', async () => {
+    window.history.pushState({}, '', `/site/events/${ID}?showing=o1`)
+    mockApi(twoDates)
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Seat A1' })).toBeInTheDocument()
+
+    window.history.pushState({}, '', `/site/events/${ID}`)
+    fireEvent.popState(window)
+    expect(screen.getByRole('button', { name: 'Choose seats' })).toBeInTheDocument()
+
+    window.history.pushState({}, '', `/site/events/${ID}?showing=o1`)
+    fireEvent.popState(window)
+    expect(await screen.findByRole('button', { name: 'Seat A1' })).toBeInTheDocument()
+  })
+})
+
 describe('terms at checkout', () => {
   const withTerms = (extra: Record<string, unknown>) => ({
     ...bookingRoutes,

@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import type { ComponentType } from 'react'
 
 import { useAuth } from './AuthContext'
@@ -21,6 +21,7 @@ import ReservationsScreen from './screens/ReservationsScreen'
 import ScannersScreen from './screens/ScannersScreen'
 import SetupScreen from './screens/SetupScreen'
 import StaffScreen from './screens/StaffScreen'
+import { chooseTheme, storedTheme, type ThemeChoice } from './theme'
 
 interface MenuItem {
   key: string
@@ -158,6 +159,12 @@ export default function Shell() {
   const [route, go] = useRoute()
   const active = visible.find((item) => item.key === route[0]) ?? visible[0]
   const Screen = active?.screen
+  const [theme, setTheme] = useState(storedTheme)
+
+  const pickTheme = (choice: ThemeChoice) => {
+    chooseTheme(choice)
+    setTheme(choice)
+  }
 
   return (
     <div className="shell">
@@ -186,6 +193,14 @@ export default function Shell() {
         <p className="who">
           {user?.name || user?.email} <small>({user?.role.name})</small>
         </p>
+        <label className="theme-choice">
+          Theme
+          <select value={theme} onChange={(e) => pickTheme(e.target.value as ThemeChoice)}>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+            <option value="system">Match device</option>
+          </select>
+        </label>
         <button type="button" onClick={() => void signOut()}>
           Sign out
         </button>

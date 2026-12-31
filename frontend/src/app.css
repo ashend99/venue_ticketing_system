@@ -317,6 +317,22 @@ fieldset button:disabled {
   border-color: #e5e7eb;
 }
 
+/* The theme picker at the foot of the menu. */
+.shell nav .theme-choice {
+  display: flex;
+  margin: 0 8px 10px;
+  color: var(--side-text);
+}
+.theme-choice select {
+  min-width: 0;
+  background: transparent;
+  color: #fff;
+  border-color: rgb(255 255 255 / 18%);
+}
+.theme-choice option {
+  color: #111827;
+}
+
 /* The signed-in frame ---------------------------------------------------------------------- */
 .shell {
   display: grid;
@@ -1076,7 +1092,7 @@ pre.terms {
 .site-body {
   flex: 1;
   width: 100%;
-  max-width: 1040px;
+  max-width: 1600px;
   margin: 0 auto;
   padding: 28px clamp(16px, 4vw, 32px) 48px;
 }
@@ -1204,7 +1220,7 @@ pre.terms {
 }
 .event-hero {
   display: grid;
-  grid-template-columns: minmax(0, 320px) 1fr;
+  grid-template-columns: minmax(0, 130px) 1fr;
   gap: 24px;
   margin-bottom: 20px;
 }
@@ -1272,7 +1288,7 @@ pre.terms {
   border-top: 0;
 }
 .day-row > strong {
-  min-width: 220px;
+  min-width: 140px;
 }
 .time-chips {
   display: flex;
@@ -1359,13 +1375,20 @@ pre.terms {
 }
 .map2d-front {
   margin: 0 0 10px;
-  padding: 4px;
   text-align: center;
   font-size: 0.75rem;
   letter-spacing: 0.15em;
   text-transform: uppercase;
   color: var(--muted);
-  border-bottom: 3px solid var(--line);
+}
+.map2d-front svg {
+  display: block;
+  width: min(100%, 560px);
+  height: 24px;
+  margin: 0 auto;
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 3;
 }
 .map2d-row {
   display: flex;
@@ -1474,4 +1497,492 @@ button.preview-seat.left-out {
 .order-cancel {
   border-top: 1px solid var(--line);
   margin-top: 1.5rem;
+}
+
+/* The preview takes the whole width of the form it sits in, not one column of its field grid. */
+.content form > .seat-preview {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.seat-preview .viewer3d canvas {
+  height: min(70vh, 640px);
+}
+.seat-preview .map2d-row {
+  justify-content: center;
+}
+
+/* The booking steps on the buyer site ------------------------------------------------------- */
+.day-strip {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+}
+.day-strip button {
+  flex: none;
+  margin: 0;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.day-strip .day-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 72px;
+  padding: 6px 10px;
+  line-height: 1.35;
+}
+.day-chip span {
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.day-strip .day-chip[aria-pressed='true'] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+.seat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.seat-head h2 {
+  margin-bottom: 2px;
+}
+.seat-what {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+/* On the buyer map a section is a heading over its rows, not a box. */
+.site-step .map2d fieldset {
+  width: max-content;
+  margin: 0 auto 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.site-step .map2d legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.site-step .map2d legend + * {
+  clear: left;
+}
+.site-step .seat-legend {
+  justify-content: center;
+}
+.seat-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-top: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.seat-bar-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.seat-bar-row p {
+  margin: 0;
+}
+.seat-picked {
+  font-weight: 700;
+  max-height: 3em;
+  overflow-y: auto;
+}
+.seat-bar-row button {
+  flex: none;
+  margin: 0;
+}
+/* The total is announced as a status, but reads as plain text inside the bar. */
+.seat-bar-row .seat-total {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+/* The map scrolls sideways on narrow screens, so keep the section name in view. */
+@media (max-width: 700px) {
+  .site-step .map2d legend {
+    text-align: left;
+  }
+}
+
+/* Dark theme --------------------------------------------------------------------------------
+   Always on for the buyer site (pages inside .site). The staff dashboard uses it when
+   `data-theme` says so (see theme.ts). Screen only, so that printing stays dark on white. */
+@media screen {
+  :root:has(.site),
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --brand-soft: #262d5c;
+    --ink: #eef1f8;
+    --muted: #9aa4bd;
+    --line: #2b3454;
+    --surface: #151b30;
+    --page: #0b0f1d;
+    --good: #86efac;
+    --good-soft: #143523;
+    --bad: #fca5a5;
+    --bad-soft: #3d1a1f;
+    --info-soft: #1f2650;
+    --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 16px rgb(0 0 0 / 30%);
+  }
+  :is(.site, [data-theme='dark']) a {
+    color: #a5b4fc;
+  }
+  :is(.site, [data-theme='dark']) .event-card a {
+    color: inherit;
+  }
+  :is(.site, [data-theme='dark']) .site-brand {
+    color: var(--ink);
+  }
+  :is(.site, [data-theme='dark']) .site-header nav a,
+  :is(.site, [data-theme='dark']) .back-link {
+    color: var(--muted);
+  }
+  :is(.site, [data-theme='dark']) .site-header nav a:hover {
+    color: var(--ink);
+  }
+  :is(.site, [data-theme='dark']) label {
+    color: var(--ink);
+  }
+  :is(.site, [data-theme='dark']) input,
+  :is(.site, [data-theme='dark']) select,
+  :is(.site, [data-theme='dark']) textarea {
+    border-color: #465183;
+    background: #0f1426;
+  }
+  :is(.site, [data-theme='dark']) code,
+  :is(.site, [data-theme='dark']) .tag:not(.good) {
+    color: #c7d2fe;
+  }
+  :is(.site, [data-theme='dark']) [role='alert'] {
+    border-color: #7f2d35;
+  }
+  :is(.site, [data-theme='dark']) [role='status'] {
+    color: #c7d2fe;
+    border-color: #3a447e;
+  }
+  :is(.site, [data-theme='dark']) .seat-bar-row .seat-total {
+    color: var(--muted);
+  }
+  :is(.site, [data-theme='dark']) button:disabled {
+    color: #667092;
+    background: #222a44;
+    border-color: #222a44;
+  }
+  :is(.site, [data-theme='dark']) fieldset button,
+  :is(.site, [data-theme='dark']) .swatch.free {
+    color: var(--ink);
+    background: #14281f;
+    border: 1px solid #3f8f63;
+  }
+  :is(.site, [data-theme='dark']) fieldset button:hover:not(:disabled) {
+    background: #1d3d2d;
+  }
+  :is(.site, [data-theme='dark']) fieldset button[aria-pressed='true'],
+  :is(.site, [data-theme='dark']) .swatch.picked {
+    color: #fff;
+    background: var(--brand);
+    border-color: #818cf8;
+  }
+  :is(.site, [data-theme='dark']) fieldset button:disabled {
+    color: #5b6485;
+    background: repeating-linear-gradient(135deg, #1b2138, #1b2138 4px, #262d47 4px, #262d47 8px);
+    border-color: #262d47;
+  }
+  :is(.site, [data-theme='dark']) .swatch.taken {
+    background: #2b3454;
+  }
+  /* A QR code must stay on white to be scanned. */
+  :is(.site, [data-theme='dark']) img[alt^='QR'] {
+    background: #fff;
+    padding: 8px;
+    border-radius: 8px;
+  }
+
+  /* Parts only the staff dashboard has. */
+  :root[data-theme='dark'] {
+    --side: #111629;
+  }
+  [data-theme='dark'] td button:not(.link),
+  [data-theme='dark'] .content ul:not(.rows):not(.stats) li > button:not(.preview-seat),
+  [data-theme='dark'] button.secondary {
+    color: #c7d2fe;
+    border-color: #3a447e;
+  }
+  [data-theme='dark'] button.link {
+    color: #a5b4fc;
+  }
+  [data-theme='dark'] button.danger {
+    border-color: #7f2d35;
+  }
+  [data-theme='dark'] button.back:hover:not(:disabled),
+  [data-theme='dark'] tbody tr:hover td {
+    background: #1c2440;
+  }
+  [data-theme='dark'] thead th,
+  [data-theme='dark'] tbody th,
+  [data-theme='dark'] details,
+  [data-theme='dark'] .row-extra {
+    background: #1a2138;
+  }
+  [data-theme='dark'] .badge:not(.good):not(.warn):not(.bad) {
+    background: #232b47;
+    color: #d5daea;
+  }
+  [data-theme='dark'] .badge.warn {
+    background: #3a2c10;
+    color: #fcd34d;
+  }
+  [data-theme='dark'] .mode-choice legend,
+  [data-theme='dark'] .dialog-body {
+    color: var(--ink);
+  }
+  [data-theme='dark'] .site-preview {
+    background: #3a2c10;
+    color: #fcd34d;
+  }
+  /* A ticket is paper: dark print on white, on screen too. */
+  [data-theme='dark'] .printed-ticket {
+    color: #111827;
+  }
+}
+
+/* Buyer booking: step 1, day and time ------------------------------------------------------- */
+.event-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  gap: 48px;
+  align-items: start;
+}
+.event-side .event-poster {
+  display: block;
+  width: 100%;
+  border-radius: 14px;
+  margin-bottom: 14px;
+}
+.event-side .event-hero-text {
+  color: var(--muted);
+}
+.event-main h1 {
+  margin: 0 0 4px;
+  font-size: 2.6rem;
+}
+.event-main h2 {
+  margin: 28px 0 12px;
+  font-size: 1.15rem;
+}
+.event-main .day-strip {
+  gap: 10px;
+  margin: 0;
+}
+.event-main .day-strip .day-chip {
+  width: 96px;
+  height: 108px;
+  justify-content: center;
+  border-radius: 14px;
+}
+.event-main .day-chip span {
+  font-size: 0.85rem;
+}
+.event-main .day-chip strong {
+  font-size: 2rem;
+  line-height: 1.15;
+}
+.event-main .day-strip .day-arrow {
+  align-self: center;
+  padding: 14px 12px;
+}
+.event-main .day-row {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+.event-main .time-chips {
+  gap: 14px;
+}
+.event-main .time-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 168px;
+  height: 84px;
+  margin: 0;
+  border-radius: 14px;
+}
+.event-main .time-chip strong {
+  font-size: 1.6rem;
+  line-height: 1.2;
+}
+.event-main .time-chip span {
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+.event-main .site-where {
+  margin-top: 20px;
+}
+.choose-seats {
+  padding: 16px 44px;
+  font-size: 1.05rem;
+}
+
+/* Buyer booking: step 2, seats -------------------------------------------------------------- */
+.seat-info h1,
+.seat-checkout h1 {
+  margin: 0 0 6px;
+  font-size: 1.3rem;
+}
+.seat-event {
+  display: flex;
+  gap: 14px;
+  margin: 14px 0;
+}
+.seat-event .event-poster {
+  width: 88px;
+  height: 130px;
+  object-fit: cover;
+  border-radius: 10px;
+}
+.seat-event p {
+  margin: 0 0 2px;
+  color: var(--muted);
+}
+.back-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+.back-button:hover:not(:disabled) {
+  background: none;
+  color: var(--ink);
+}
+.seat-checkout {
+  max-width: 640px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.seat-stage {
+  position: relative;
+  min-width: 0;
+}
+.seat-stage .view-toggle {
+  display: flex;
+  width: max-content;
+  margin: 0 0 8px auto;
+}
+.seat-stage .view-toggle button {
+  margin: 0;
+}
+.seat-stage .seat-legend {
+  margin: 8px 0 0;
+}
+/* Seats shrink with the window height, so that the whole room fits on one screen. */
+.seat-screen .map2d-seats button {
+  height: clamp(21px, calc((100vh - 290px) / 22), 34px);
+  margin-top: 1px;
+  margin-bottom: 1px;
+  padding: 0;
+}
+.seat-screen .map2d fieldset {
+  margin-bottom: 4px;
+}
+.seat-screen .map2d legend {
+  margin-bottom: 0;
+}
+@media (min-width: 1150px) {
+  .site-body:has(.seat-screen) {
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+  .seat-screen {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas:
+      'stage info'
+      'stage side'
+      'stage bar';
+    column-gap: 20px;
+  }
+  .seat-stage {
+    grid-area: stage;
+    margin: 0;
+  }
+  .seat-info {
+    grid-area: info;
+  }
+  .seat-side {
+    grid-area: side;
+    max-height: 30vh;
+    overflow-y: auto;
+  }
+  .seat-screen .seat-bar {
+    grid-area: bar;
+    position: static;
+    background: none;
+  }
+  /* The view switch sits in the corner so that it takes no height from the map. */
+  .seat-stage .view-toggle {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 1;
+  }
+  .seat-screen .seat-bar-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .seat-screen .seat-picked {
+    max-height: 6em;
+  }
+  .seat-screen .seat-bar-row button {
+    padding: 15px;
+    font-size: 1.05rem;
+  }
+  .seat-stage .viewer3d canvas {
+    height: clamp(420px, calc(100vh - 200px), 800px);
+    margin-top: 0;
+  }
+  .seat-stage .viewer3d {
+    margin-top: 44px;
+  }
+}
+@media (max-width: 800px) {
+  .event-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .event-side .event-poster {
+    max-width: 160px;
+  }
+  .event-main h1 {
+    font-size: 1.8rem;
+  }
+  .event-main .day-strip .day-chip {
+    width: 72px;
+    min-width: 72px;
+    height: 92px;
+  }
+  .event-main .time-chip {
+    width: 104px;
+  }
 }

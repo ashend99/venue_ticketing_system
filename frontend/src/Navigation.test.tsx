@@ -70,6 +70,20 @@ const routes = () => ({
   }),
 })
 
+describe('dashboard theme', () => {
+  it('is picked at the foot of the menu and remembered', async () => {
+    mockApi(routes())
+    render(<App />)
+    const picker = await screen.findByRole('combobox', { name: 'Theme' })
+    expect(picker).toHaveValue('light')
+    fireEvent.change(picker, { target: { value: 'dark' } })
+    expect(picker).toHaveValue('dark')
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    window.localStorage.clear()
+    delete document.documentElement.dataset.theme
+  })
+})
+
 describe('moving around', () => {
   it('opens an event on its own page, goes back to the list, and keeps its place in the address', async () => {
     mockApi(routes())

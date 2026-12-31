@@ -419,7 +419,8 @@ describe("buyer's event page", () => {
       }),
     })
     render(<App />)
-    // Each date is a time button under its day.
+    // Times are listed for one day at a time.
+    fireEvent.click(await screen.findByRole('button', { name: /2 February 2030/ }))
     fireEvent.click(await screen.findByRole('button', { name: /2 Feb 2030, 23:30/ }))
     expect(await screen.findByText(/not on sale yet/)).toBeInTheDocument()
   })

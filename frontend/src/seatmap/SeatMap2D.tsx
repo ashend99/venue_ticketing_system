@@ -1,4 +1,6 @@
-import type { LayoutSeat, PublicLayout } from '../types'
+import type { PublicLayout } from '../types'
+import FrontMarker from './FrontMarker'
+import { seatMargins, seatRows } from './rows'
 
 interface Props {
   layout: PublicLayout
@@ -8,17 +10,6 @@ interface Props {
   onToggle: (seatKey: string) => void
 }
 
-/** Groups a section's seats into rows, keeping the order they came in. */
-function rowsOf(seats: LayoutSeat[]): { row: string; seats: LayoutSeat[] }[] {
-  const rows: { row: string; seats: LayoutSeat[] }[] = []
-  for (const seat of seats) {
-    const found = rows.find((r) => r.row === seat.row)
-    if (found) found.seats.push(seat)
-    else rows.push({ row: seat.row, seats: [seat] })
-  }
-  return rows
-}
-
 /**
  * The 2D seat map: each section as rows of seats, with the front of the room at the top.
  * Layouts without row labels show their seats as one wrapped block.
@@ -26,22 +17,27 @@ function rowsOf(seats: LayoutSeat[]): { row: string; seats: LayoutSeat[] }[] {
 export default function SeatMap2D({ layout, statusByKey, chosen, onToggle }: Props) {
   return (
     <div className="map2d">
-      <p className="map2d-front" aria-hidden="true">
-        Front
-      </p>
+      <FrontMarker />
       {layout.sections.map((section) => (
         <fieldset key={section.key}>
           <legend>{section.name}</legend>
-          {rowsOf(layout.seats.filter((seat) => seat.section === section.key)).map((group) => (
+          {seatRows(
+            layout.seats.filter((seat) => seat.section === section.key),
+            layout.seats,
+          ).map((group) => (
             <div key={group.row} className="map2d-row">
               {group.row && <span className="map2d-label">{group.row}</span>}
               <span className="map2d-seats">
-                {group.seats.map((seat) => {
+                {group.seats.map(({ seat, before }, index) => {
                   const free = (statusByKey.get(seat.seat_key) ?? 'A') === 'A'
                   return (
                     <button
                       key={seat.seat_key}
                       type="button"
+                      style={seatMargins(
+                        before,
+                        index === group.seats.length - 1 ? group.after : 0,
+                      )}
                       aria-pressed={chosen.includes(seat.seat_key)}
                       aria-label={`Seat ${seat.seat_key}${free ? '' : ' unavailable'}`}
                       disabled={!free}

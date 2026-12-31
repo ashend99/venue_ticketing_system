@@ -1,6 +1,8 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 
-import type { PreviewSeat, SeatSet } from '../types'
+import type { SeatSet } from '../types'
+import FrontMarker from './FrontMarker'
+import { seatMargins, seatRows } from './rows'
 
 // The 3D viewer (and the engine behind it) is only downloaded when someone asks for it.
 const SeatViewer3D = lazy(() => import('./SeatViewer3D'))
@@ -11,17 +13,6 @@ interface Props {
   unused?: Set<string>
   /** Given when seats can be left out or put back; gets one seat or a whole row. */
   onToggle?: (seatKeys: string[]) => void
-}
-
-/** Groups a section's seats into rows, keeping the order they came in. */
-function rowsOf(seats: PreviewSeat[]): { row: string; seats: PreviewSeat[] }[] {
-  const rows: { row: string; seats: PreviewSeat[] }[] = []
-  for (const seat of seats) {
-    const found = rows.find((r) => r.row === seat.row)
-    if (found) found.seats.push(seat)
-    else rows.push({ row: seat.row, seats: [seat] })
-  }
-  return rows
 }
 
 /** A room or layout as buyers will see it, on a 2D map or in the 3D view. */
@@ -36,7 +27,7 @@ export default function SeatPreview({ data, unused = new Set(), onToggle }: Prop
   )
 
   return (
-    <div>
+    <div className="seat-preview">
       {has3d && (
         <div className="view-toggle" role="group" aria-label="Seat view">
           <button type="button" aria-pressed={view === '2d'} onClick={() => setView('2d')}>
@@ -60,13 +51,14 @@ export default function SeatPreview({ data, unused = new Set(), onToggle }: Prop
         </Suspense>
       ) : (
         <div className="map2d">
-          <p className="map2d-front" aria-hidden="true">
-            Front
-          </p>
+          <FrontMarker />
           {data.sections.map((section) => (
             <fieldset key={section.key}>
               <legend>{section.name}</legend>
-              {rowsOf(data.seats.filter((seat) => seat.section === section.key)).map((group) => (
+              {seatRows(
+                data.seats.filter((seat) => seat.section === section.key),
+                data.seats,
+              ).map((group) => (
                 <div key={group.row} className="map2d-row">
                   {group.row &&
                     (onToggle ? (
@@ -74,7 +66,7 @@ export default function SeatPreview({ data, unused = new Set(), onToggle }: Prop
                         type="button"
                         className="map2d-label"
                         aria-label={`Row ${group.row}`}
-                        onClick={() => onToggle(group.seats.map((seat) => seat.seat_key))}
+                        onClick={() => onToggle(group.seats.map(({ seat }) => seat.seat_key))}
                       >
                         {group.row}
                       </button>
@@ -82,12 +74,16 @@ export default function SeatPreview({ data, unused = new Set(), onToggle }: Prop
                       <span className="map2d-label">{group.row}</span>
                     ))}
                   <span className="map2d-seats">
-                    {group.seats.map((seat) => {
+                    {group.seats.map(({ seat, before }, index) => {
                       const left = unused.has(seat.seat_key)
                       return (
                         <button
                           key={seat.seat_key}
                           type="button"
+                          style={seatMargins(
+                            before,
+                            index === group.seats.length - 1 ? group.after : 0,
+                          )}
                           className={left ? 'preview-seat left-out' : 'preview-seat'}
                           aria-label={`Seat ${seat.seat_key}${left ? ' left out' : ''}`}
                           disabled={!onToggle}

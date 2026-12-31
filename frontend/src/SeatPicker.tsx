@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { api, ApiError } from './api'
 import type {
@@ -27,10 +27,12 @@ function describeWindow(w: CancellationWindow): string {
 interface Props {
   occurrenceId: string
   layoutId: string
+  /** What is being booked, shown beside the seats and at checkout. */
+  header: ReactNode
 }
 
 /** Seat selection, holding and checkout for one date. Seats are referred to only by key. */
-export default function SeatPicker({ occurrenceId, layoutId }: Props) {
+export default function SeatPicker({ occurrenceId, layoutId, header }: Props) {
   const [layout, setLayout] = useState<PublicLayout | null>(null)
   const [availability, setAvailability] = useState('')
   const [hold, setHold] = useState<HoldInfo | null>(null)
@@ -174,17 +176,22 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
     setBusy(false)
   }
 
-  if (!layout) return error ? <p role="alert">{error}</p> : <p>Loading seats…</p>
+  if (!layout)
+    return (
+      <div className="seat-checkout">
+        {header}
+        {error ? <p role="alert">{error}</p> : <p>Loading seats…</p>}
+      </div>
+    )
 
   // The 3D view needs a model for this layout and a position for its seats.
   const has3d = !!layout.model && layout.seats.some((seat) => seat.x != null)
 
   if (hold)
     return (
-      <section aria-label="Checkout" className="site-step">
-        <h2>
-          <span className="step-no">3</span> Your seats
-        </h2>
+      <section aria-label="Checkout" className="site-step seat-checkout">
+        {header}
+        <h2>Your seats</h2>
         <p role="status">Held for {Math.ceil(hold.seconds_left / 60)} minutes</p>
         <ul>
           {hold.items.map((item) => (
@@ -256,54 +263,66 @@ export default function SeatPicker({ occurrenceId, layoutId }: Props) {
     )
 
   return (
-    <section aria-label="Choose seats" className="site-step">
-      <h2>
-        <span className="step-no">2</span> Choose your seats
-      </h2>
-      <p className="seat-legend" aria-hidden="true">
-        <span className="swatch free" /> Available <span className="swatch picked" /> Yours{' '}
-        <span className="swatch taken" /> Taken
-      </p>
-      {has3d && (
-        <div className="view-toggle" role="group" aria-label="Seat view">
-          <button type="button" aria-pressed={view === '2d'} onClick={() => setView('2d')}>
-            2D map
-          </button>
-          <button type="button" aria-pressed={view === '3d'} onClick={() => setView('3d')}>
-            3D view
+    <section aria-label="Choose seats" className="seat-screen">
+      <div className="seat-info">{header}</div>
+      <div className="seat-stage site-step">
+        {has3d && (
+          <div className="view-toggle" role="group" aria-label="Seat view">
+            <button type="button" aria-pressed={view === '2d'} onClick={() => setView('2d')}>
+              2D map
+            </button>
+            <button type="button" aria-pressed={view === '3d'} onClick={() => setView('3d')}>
+              3D view
+            </button>
+          </div>
+        )}
+        {view === '3d' && has3d ? (
+          <Suspense fallback={<p>Loading the 3D view…</p>}>
+            <SeatViewer3D
+              model={layout.model!}
+              seats={layout.seats}
+              statusByKey={statusByKey}
+              chosen={chosen}
+              onToggle={toggle}
+            />
+          </Suspense>
+        ) : (
+          <SeatMap2D layout={layout} statusByKey={statusByKey} chosen={chosen} onToggle={toggle} />
+        )}
+        <p className="seat-legend" aria-hidden="true">
+          <span className="swatch free" /> Available <span className="swatch picked" /> Yours{' '}
+          <span className="swatch taken" /> Taken
+        </p>
+      </div>
+      <div className="seat-side">
+        <TicketTypes
+          chosen={chosen}
+          seats={layout.seats}
+          options={options}
+          picked={picked}
+          onPick={(seatKey, tierId) => setPicked({ ...picked, [seatKey]: tierId })}
+        />
+      </div>
+      {/* Beside the map on wide screens; stays at the bottom of the window on narrow ones. */}
+      <div className="seat-bar">
+        {lost.length > 0 && <p role="alert">Just taken by someone else: {lost.join(', ')}.</p>}
+        {error && <p role="alert">{error}</p>}
+        <div className="seat-bar-row">
+          <div>
+            <p className="seat-picked">
+              {chosen.length > 0 ? chosen.join(', ') : 'No seats picked yet'}
+            </p>
+            {chosen.length > 0 && quote?.key === quoteKey && (
+              <p className="seat-total" role="status">
+                {chosen.length} {chosen.length === 1 ? 'seat' : 'seats'} · Total {quote.total}
+              </p>
+            )}
+          </div>
+          <button onClick={holdSeats} disabled={busy || chosen.length === 0}>
+            Hold {chosen.length || ''} seat{chosen.length === 1 ? '' : 's'}
           </button>
         </div>
-      )}
-      {view === '3d' && has3d ? (
-        <Suspense fallback={<p>Loading the 3D view…</p>}>
-          <SeatViewer3D
-            model={layout.model!}
-            seats={layout.seats}
-            statusByKey={statusByKey}
-            chosen={chosen}
-            onToggle={toggle}
-          />
-        </Suspense>
-      ) : (
-        <SeatMap2D layout={layout} statusByKey={statusByKey} chosen={chosen} onToggle={toggle} />
-      )}
-      <TicketTypes
-        chosen={chosen}
-        seats={layout.seats}
-        options={options}
-        picked={picked}
-        onPick={(seatKey, tierId) => setPicked({ ...picked, [seatKey]: tierId })}
-      />
-      {chosen.length > 0 && quote?.key === quoteKey && (
-        <p className="seat-total" role="status">
-          {chosen.length} {chosen.length === 1 ? 'seat' : 'seats'} · Total {quote.total}
-        </p>
-      )}
-      {lost.length > 0 && <p role="alert">Just taken by someone else: {lost.join(', ')}.</p>}
-      {error && <p role="alert">{error}</p>}
-      <button onClick={holdSeats} disabled={busy || chosen.length === 0}>
-        Hold {chosen.length || ''} seat{chosen.length === 1 ? '' : 's'}
-      </button>
+      </div>
     </section>
   )
 }
