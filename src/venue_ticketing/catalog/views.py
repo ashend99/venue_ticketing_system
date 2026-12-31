@@ -1,5 +1,6 @@
 """Endpoints for events, prices and occurrences."""
 
+import re
 from datetime import datetime, time
 from typing import Any, cast
 
@@ -21,6 +22,12 @@ from venue_ticketing.venues.models import Layout
 from . import services
 from .models import Event, Occurrence, PriceTier
 from .services import CatalogError
+
+# A YouTube video link in any of its usual forms, with the video's 11-character id.
+YOUTUBE_VIDEO = re.compile(
+    r"^https://(www\.|m\.)?(youtube\.com/(watch\?(.*&)?v=|shorts/|embed/)|youtu\.be/)"
+    r"[A-Za-z0-9_-]{11}([?&#/].*)?$"
+)
 
 
 def _tier(tier: PriceTier, settings: TenantSettings) -> dict[str, Any]:
@@ -123,6 +130,8 @@ def event_data(event: Event, staff: bool = False) -> dict[str, Any]:
         "name": event.name,
         "description": event.description,
         "image_url": event.image_url,
+        "promo_youtube_url": event.promo_youtube_url,
+        "promo_video_url": event.promo_video_url,
         "sales_open_at": event.sales_open_at,
         "removed_at": event.removed_at,
         "default_layout_id": str(event.default_layout_id) if event.default_layout_id else None,
@@ -184,8 +193,42 @@ class EventInput(serializers.Serializer[Any]):
     name = serializers.CharField(max_length=200, required=False)
     description = serializers.CharField(required=False, allow_blank=True)
     image_url = serializers.URLField(required=False, allow_blank=True)
+    promo_youtube_url = serializers.URLField(required=False, allow_blank=True)
+    promo_video_url = serializers.URLField(required=False, allow_blank=True, max_length=500)
     layout = serializers.PrimaryKeyRelatedField(queryset=Layout.objects.all(), required=False)
     sales_open_at = serializers.DateTimeField(required=False)
+
+    def validate_promo_youtube_url(self, value: str) -> str:
+        """Accept only links that name one YouTube video.
+
+        Args:
+            value: The link that was typed, possibly empty.
+
+        Returns:
+            The link unchanged.
+
+        Raises:
+            serializers.ValidationError: When it is not a link to a YouTube video.
+        """
+        if value and not YOUTUBE_VIDEO.match(value):
+            raise serializers.ValidationError("Enter the link of one YouTube video.")
+        return value
+
+    def validate_promo_video_url(self, value: str) -> str:
+        """Require a secure address: browsers block plain http files on a secure page.
+
+        Args:
+            value: The link that was typed, possibly empty.
+
+        Returns:
+            The link unchanged.
+
+        Raises:
+            serializers.ValidationError: When it does not start with https.
+        """
+        if value and not value.startswith("https://"):
+            raise serializers.ValidationError("The link must start with https://.")
+        return value
 
 
 class EventListView(APIView):
@@ -273,7 +316,8 @@ class EventDetailView(APIView):
             Returns:
                 The changed event.
             """
-            for field in ("name", "description", "image_url"):
+            editable = ("name", "description", "image_url", "promo_youtube_url", "promo_video_url")
+            for field in editable:
                 if field in v:
                     setattr(event, field, v[field])
             event.save()

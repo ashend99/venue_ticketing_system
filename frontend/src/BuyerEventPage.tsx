@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { api, ApiError } from './api'
 import { formatDateTime, SALE_STATUS_LABEL, salesOpening } from './format'
+import PromoVideoButton from './PromoVideoButton'
 import SeatPicker from './SeatPicker'
 import type { EventInfo, OccurrenceInfo } from './types'
 import { useDisplaySettings } from './useDisplaySettings'
@@ -125,6 +126,8 @@ export default function BuyerEventPage({ eventId }: { eventId: string }) {
     </ul>
   )
 
+  const promo = <PromoVideoButton link={event.promo_youtube_url} title={event.name} />
+
   if (chosen && onSale && (seating || dates.length === 1))
     return (
       <div className="site-page">
@@ -132,6 +135,8 @@ export default function BuyerEventPage({ eventId }: { eventId: string }) {
           key={chosen.id}
           occurrenceId={chosen.id}
           layoutId={chosen.layout_id}
+          videoUrl={event.promo_video_url || undefined}
+          youtubeLink={event.promo_youtube_url}
           header={
             <>
               {dates.length > 1 ? (
@@ -154,6 +159,7 @@ export default function BuyerEventPage({ eventId }: { eventId: string }) {
                   </p>
                 </div>
               </div>
+              {promo}
               {prices}
             </>
           }
@@ -171,6 +177,7 @@ export default function BuyerEventPage({ eventId }: { eventId: string }) {
       <div className="event-columns">
         <aside className="event-side">
           {poster}
+          {promo}
           {event.description && <p className="event-hero-text">{event.description}</p>}
         </aside>
         <div className="event-main">

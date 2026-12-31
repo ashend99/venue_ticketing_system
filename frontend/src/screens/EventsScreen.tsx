@@ -401,6 +401,8 @@ function EventPage({
   const [details, setDetails] = useState({
     description: event.description,
     image: event.image_url,
+    youtube: event.promo_youtube_url ?? '',
+    video: event.promo_video_url ?? '',
     opens: event.sales_open_at ? toLocalInput(event.sales_open_at) : '',
   })
   const [tierName, setTierName] = useState('')
@@ -418,6 +420,8 @@ function EventPage({
         api('PATCH', `/admin/events/${event.id}`, {
           description: details.description,
           image_url: details.image,
+          promo_youtube_url: details.youtube,
+          promo_video_url: details.video,
           // Sent only when changed, so saving other details never moves sales times.
           ...(details.opens &&
             details.opens !== (event.sales_open_at ? toLocalInput(event.sales_open_at) : '') && {
@@ -581,6 +585,28 @@ function EventPage({
             onChange={(e) => setDetails({ ...details, image: e.target.value })}
           />
         </label>
+        <label>
+          Promo video: YouTube link
+          <input
+            type="url"
+            placeholder="https://youtu.be/…"
+            value={details.youtube}
+            onChange={(e) => setDetails({ ...details, youtube: e.target.value })}
+          />
+        </label>
+        <label>
+          Promo video: file link for the 3D screen
+          <input
+            type="url"
+            placeholder="https://….mp4"
+            value={details.video}
+            onChange={(e) => setDetails({ ...details, video: e.target.value })}
+          />
+        </label>
+        <p className="hint">
+          Both are optional. Only add videos you have permission to use. The file must be on a host
+          that lets other sites load it.
+        </p>
         <label>
           Sales open on
           <input

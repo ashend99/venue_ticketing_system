@@ -356,3 +356,45 @@ def test_draft_dates_can_be_cleared_together() -> None:
     assert client.delete(f"{A}/events/{event.pk}/drafts").json() == {"deleted": 1, "kept": 0}
     missing = "00000000-0000-0000-0000-000000000000"
     assert client.delete(f"{A}/events/{missing}/drafts").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://youtu.be/Wb8Tq_HD4E8",
+        "https://www.youtube.com/watch?v=Wb8Tq_HD4E8&t=10",
+        "https://youtube.com/shorts/Wb8Tq_HD4E8",
+        "",
+    ],
+)
+def test_an_event_takes_promo_links_and_shows_them_back(link: str) -> None:
+    client = _client()
+    event = client.post(f"{A}/events", {"name": "Gala"}, format="json").json()
+    video = "https://files.example.com/clip.mp4"
+
+    changed = client.patch(
+        f"{A}/events/{event['id']}",
+        {"promo_youtube_url": link, "promo_video_url": video},
+        format="json",
+    )
+
+    assert changed.status_code == 200
+    assert changed.json()["promo_youtube_url"] == link
+    assert changed.json()["promo_video_url"] == video
+
+
+@pytest.mark.parametrize(
+    ("field", "link"),
+    [
+        ("promo_youtube_url", "https://example.com/watch?v=Wb8Tq_HD4E8"),
+        ("promo_youtube_url", "https://www.youtube.com/@marvel"),
+        ("promo_video_url", "http://files.example.com/clip.mp4"),
+    ],
+)
+def test_promo_links_that_could_not_play_are_refused(field: str, link: str) -> None:
+    client = _client()
+    event = client.post(f"{A}/events", {"name": "Gala"}, format="json").json()
+
+    refused = client.patch(f"{A}/events/{event['id']}", {field: link}, format="json")
+
+    assert refused.status_code == 400

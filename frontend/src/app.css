@@ -1419,11 +1419,44 @@ pre.terms {
   touch-action: none;
   outline: none;
 }
-.viewer3d .viewer3d-lights {
+.screen-player {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  background: #000;
+}
+.screen-player iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.viewer3d-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  color: #fff;
+}
+.viewer3d-controls button {
   margin: 0;
+}
+.promo-button {
+  margin: 0 0 14px;
+}
+.dialog.promo-dialog {
+  width: min(92vw, 900px);
+  max-width: none;
+}
+.promo-dialog iframe {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 8px;
+  background: #000;
 }
 .viewer3d-loading {
   position: absolute;

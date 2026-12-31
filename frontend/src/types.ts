@@ -185,6 +185,9 @@ export interface EventInfo {
   name: string
   description: string
   image_url: string
+  /** A YouTube link buyers can watch, and a video file for the screen of the 3D view. */
+  promo_youtube_url?: string
+  promo_video_url?: string
   /** When sales open for this event's dates; null means as soon as a date is published. */
   sales_open_at: string | null
   /** Set when a published event was deleted; its history is kept. */

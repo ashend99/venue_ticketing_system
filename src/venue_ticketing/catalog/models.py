@@ -23,6 +23,11 @@ class Event(BaseModel):
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     image_url = models.URLField(blank=True)
+    # A trailer or other promo video buyers can watch. The YouTube link plays in YouTube's own
+    # player; the video file can also be drawn on the screen of the 3D view. The database keeps
+    # a default, so a release still running without these fields can go on adding events.
+    promo_youtube_url = models.URLField(blank=True, default="", db_default="")
+    promo_video_url = models.URLField(max_length=500, blank=True, default="", db_default="")
     default_room = models.ForeignKey(
         Room, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )

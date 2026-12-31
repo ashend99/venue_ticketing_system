@@ -14,8 +14,17 @@ import '@babylonjs/loaders/glTF'
 import { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { youtubeId } from '../promoVideo'
 import type { LayoutSeat, ModelInfo } from '../types'
 import { createHouseLights, type HouseLights } from './houseLights'
+import {
+  bigEnough,
+  projectCorners,
+  quadTransform,
+  screenCorners,
+  viewingDistance,
+} from './screenOverlay'
+import { createScreenVideo, screenMeshes, type ScreenVideo } from './screenVideo'
 import { createFlight } from './seatFlight'
 import { createSeatLight, createSeatTarget, createTakenPlate } from './seatLights'
 import { radiusThatFits } from './stayInside'
@@ -28,6 +37,10 @@ interface Props {
   onToggle: (seatKey: string) => void
   /** The line under the view; the default is for buyers. */
   hint?: string
+  /** A video file to play on the model's screen, when the event has one. */
+  videoUrl?: string
+  /** A YouTube link to show over the screen, used when there is no video file. */
+  youtubeLink?: string
 }
 
 /** True when WebGL can run here; some old phones and locked-down browsers cannot. */
@@ -52,12 +65,23 @@ export default function SeatViewer3D({
   chosen,
   onToggle,
   hint = 'Click or tap a seat to pick it. Drag to turn the room.',
+  videoUrl,
+  youtubeLink,
 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const supported = useMemo(() => hasWebGL(), [])
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [inSeat, setInSeat] = useState('')
   const [dark, setDark] = useState(false)
+  const [hasScreen, setHasScreen] = useState(false)
+  const [video, setVideo] = useState<'off' | 'playing' | 'failed'>('off')
+  const [muted, setMuted] = useState(true)
+  const screen = useRef<ScreenVideo | null>(null)
+  // The YouTube player over the screen: where it is, and whether the view moved in to watch.
+  const player = useRef<HTMLDivElement>(null)
+  const [overlayShape, setOverlayShape] = useState(0) // width / height; 0 when not playing
+  const [watching, setWatching] = useState(false)
+  const youtube = videoUrl ? null : youtubeId(youtubeLink ?? '')
   // What the scene needs to reach from React callbacks and effects.
   const world = useRef<{
     scene: Scene
@@ -214,6 +238,7 @@ export default function SeatViewer3D({
     ImportMeshAsync(model.url, scene).then(
       () => {
         if (disposed) return
+        setHasScreen(screenMeshes(scene).length > 0)
         setState('ready')
       },
       () => !disposed && setState('failed'),
@@ -228,6 +253,8 @@ export default function SeatViewer3D({
       surface.removeEventListener('wheel', keepPageStill)
       surface.removeEventListener('pointerleave', stopHover)
       world.current = null
+      screen.current?.stop()
+      screen.current = null
       engine.stopRenderLoop()
       scene.dispose()
       engine.dispose()
@@ -269,6 +296,111 @@ export default function SeatViewer3D({
   useEffect(() => {
     world.current?.house.setDark(dark)
   }, [dark, state])
+
+  /** Start or stop the promo video on the screen. */
+  function toggleVideo() {
+    const w = world.current
+    if (!w || !videoUrl) return
+    if (video === 'playing') {
+      screen.current?.stop()
+      setVideo('off')
+      return
+    }
+    // Made on the first press, so nothing is downloaded before the buyer asks.
+    screen.current ??= createScreenVideo(w.scene, videoUrl)
+    screen.current?.setMuted(muted)
+    setVideo('playing')
+    screen.current?.play().catch(() => {
+      screen.current?.stop()
+      setVideo('failed')
+    })
+  }
+
+  /**
+   * Show YouTube's player on the screen, in a dark room. A buyer with a seat watches from that
+   * seat, at the size the screen really looks from there. Without a seat, the view moves in front
+   * of the screen when it looks too small for YouTube's smallest player.
+   */
+  function toggleTrailer() {
+    const w = world.current
+    const surface = canvas.current
+    if (!w || !surface) return
+    if (overlayShape) {
+      setOverlayShape(0)
+      if (watching) leaveSeat()
+      return
+    }
+    const corners = screenCorners(w.scene)
+    if (!corners) return
+    const [topLeft, topRight, , bottomLeft] = corners
+    const width = Vector3.Distance(topLeft, topRight)
+    const height = Vector3.Distance(topLeft, bottomLeft)
+    setDark(true)
+    setOverlayShape(width / height)
+    const seat = inSeat || seatToView
+    if (seat) {
+      if (!inSeat) viewFrom(seat)
+      return
+    }
+    const seen = projectCorners(w.scene, corners)
+    if (seen && bigEnough(seen)) return
+
+    const centre = corners.reduce((sum, c) => sum.add(c), Vector3.Zero()).scale(0.25)
+    // Out from the screen, towards the audience.
+    const out = topRight.subtract(topLeft).cross(bottomLeft.subtract(topLeft)).normalize()
+    if (Vector3.Dot(out, w.overview.position.subtract(centre)) < 0) out.scaleInPlace(-1)
+    const shape = surface.clientWidth / surface.clientHeight
+    const eye = centre.add(out.scale(viewingDistance(width, height, w.seatCamera.fov, shape)))
+    const from = currentPose()
+    w.overview.detachControl()
+    w.seatCamera.detachControl()
+    w.overlay.setEnabled(false)
+    setInSeat('')
+    setWatching(true)
+    w.flight.fly(from, { position: eye, target: centre, fov: w.seatCamera.fov }, () => {
+      w.seatCamera.position.copyFrom(eye)
+      w.seatCamera.setTarget(centre)
+      w.scene.activeCamera = w.seatCamera
+    })
+  }
+
+  // Keep the player on the screen while the view moves or the window changes size.
+  useEffect(() => {
+    const w = world.current
+    const box = player.current
+    if (!w || !box || !overlayShape) return
+    const corners = screenCorners(w.scene)
+    if (!corners) return
+    const follow = () => {
+      const seen = projectCorners(w.scene, corners)
+      box.style.visibility = seen ? 'visible' : 'hidden'
+      if (seen) box.style.transform = quadTransform(box.offsetWidth, box.offsetHeight, seen)
+    }
+    const observer = w.scene.onAfterRenderObservable.add(follow)
+    return () => {
+      w.scene.onAfterRenderObservable.remove(observer)
+    }
+  }, [overlayShape])
+
+  // Captions off on the screen. The player has no address setting for this, so it is asked
+  // once it runs; repeated because the captions load some time after the video starts.
+  useEffect(() => {
+    if (!overlayShape) return
+    const ask = () =>
+      player.current
+        ?.querySelector('iframe')
+        ?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'command', func: 'unloadModule', args: ['captions'] }),
+          'https://www.youtube-nocookie.com',
+        )
+    const timer = setInterval(ask, 1000)
+    return () => clearInterval(timer)
+  }, [overlayShape])
+
+  function toggleSound() {
+    screen.current?.setMuted(!muted)
+    setMuted(!muted)
+  }
 
   // Leaving the seat view when its seat is dropped.
   const seatToView = chosen[chosen.length - 1]
@@ -320,6 +452,8 @@ export default function SeatViewer3D({
     const from = currentPose()
     w.seatCamera.detachControl()
     setInSeat('')
+    setWatching(false)
+    setOverlayShape(0)
     const { overview } = w
     const to = {
       position: overview.position.clone(),
@@ -343,21 +477,32 @@ export default function SeatViewer3D({
   return (
     <div className="viewer3d">
       <canvas ref={canvas} aria-label="3D view of the room" />
-      {state === 'loading' && <p className="viewer3d-loading">Loading the 3D view…</p>}
-      {state === 'ready' && (
-        <button
-          type="button"
-          className="viewer3d-lights"
-          aria-pressed={dark}
-          onClick={() => setDark(!dark)}
+      {youtube && overlayShape > 0 && (
+        <div
+          ref={player}
+          className="screen-player"
+          // Laid out large, then reshaped onto the screen, so the text in it stays sharp.
+          style={{ width: 960, height: Math.round(960 / overlayShape) }}
         >
-          {dark ? 'Lights on' : 'Lights off'}
-        </button>
+          <iframe
+            title="Promo video on the screen"
+            // Only the picture: no controls, keyboard shortcuts or pop-up notes. Stopping
+            // is done with our own button.
+            src={`https://www.youtube-nocookie.com/embed/${youtube}?autoplay=1&rel=0&controls=0&disablekb=1&iv_load_policy=3&enablejsapi=1`}
+            allow="autoplay; encrypted-media"
+            referrerPolicy="strict-origin-when-cross-origin"
+          />
+        </div>
       )}
+      {state === 'loading' && <p className="viewer3d-loading">Loading the 3D view…</p>}
       <div className="viewer3d-bar">
-        {inSeat ? (
+        {inSeat || watching ? (
           <>
-            <span>Looking from seat {inSeat}. Drag to look around.</span>
+            <span>
+              {inSeat
+                ? `Looking from seat ${inSeat}. Drag to look around.`
+                : 'Watching the screen.'}
+            </span>
             <button type="button" onClick={leaveSeat}>
               Back to the room
             </button>
@@ -371,6 +516,29 @@ export default function SeatViewer3D({
               </button>
             )}
           </>
+        )}
+        {state === 'ready' && (
+          <div className="viewer3d-controls">
+            <button type="button" aria-pressed={dark} onClick={() => setDark(!dark)}>
+              {dark ? 'Lights on' : 'Lights off'}
+            </button>
+            {videoUrl && hasScreen && (
+              <button type="button" onClick={toggleVideo}>
+                {video === 'playing' ? 'Stop video' : 'Play on screen'}
+              </button>
+            )}
+            {youtube && hasScreen && (
+              <button type="button" onClick={toggleTrailer}>
+                {overlayShape ? 'Stop video' : 'Play on screen'}
+              </button>
+            )}
+            {video === 'playing' && (
+              <button type="button" onClick={toggleSound}>
+                {muted ? 'Sound on' : 'Sound off'}
+              </button>
+            )}
+            {video === 'failed' && <span role="alert">The video could not be played.</span>}
+          </div>
         )}
       </div>
     </div>

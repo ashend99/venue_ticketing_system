@@ -29,10 +29,20 @@ interface Props {
   layoutId: string
   /** What is being booked, shown beside the seats and at checkout. */
   header: ReactNode
+  /** A video file the 3D view can play on the room's screen. */
+  videoUrl?: string
+  /** A YouTube link for the screen, used when there is no video file. */
+  youtubeLink?: string
 }
 
 /** Seat selection, holding and checkout for one date. Seats are referred to only by key. */
-export default function SeatPicker({ occurrenceId, layoutId, header }: Props) {
+export default function SeatPicker({
+  occurrenceId,
+  layoutId,
+  header,
+  videoUrl,
+  youtubeLink,
+}: Props) {
   const [layout, setLayout] = useState<PublicLayout | null>(null)
   const [availability, setAvailability] = useState('')
   const [hold, setHold] = useState<HoldInfo | null>(null)
@@ -284,6 +294,8 @@ export default function SeatPicker({ occurrenceId, layoutId, header }: Props) {
               statusByKey={statusByKey}
               chosen={chosen}
               onToggle={toggle}
+              videoUrl={videoUrl}
+              youtubeLink={youtubeLink}
             />
           </Suspense>
         ) : (
