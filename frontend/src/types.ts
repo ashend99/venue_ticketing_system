@@ -131,11 +131,6 @@ export interface ModelInfo {
     focus: [number, number, number]
     /** How far above the seat position the buyer's eyes are. */
     eyeHeight: number
-    /**
-     * Parts of the model (by the start of their name), such as a ceiling, that are hidden in the
-     * view from above and shown again when looking from a seat.
-     */
-    overviewHides?: string[]
     /** The starting view from above: where to look, the angles and the distance. */
     overview: {
       target: [number, number, number]
@@ -144,6 +139,11 @@ export interface ModelInfo {
       radius: number
       minRadius: number
       maxRadius: number
+      /** How far the view may tilt, measured down from straight above. */
+      minBeta?: number
+      maxBeta?: number
+      /** For a model with walls: the space the camera must stay inside, as two corners. */
+      bounds?: { min: [number, number, number]; max: [number, number, number] }
     }
   }
 }

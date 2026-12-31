@@ -270,8 +270,8 @@ only when you run it (flow 16).
 (room list, room page, layout page).
 
 A **model** is a 3D room we provide: a folder in `room-models/` holding `model.glb` (the 3D file) and
-`seats.json` (sections, seat positions and optionally the camera `view`, which can name
-`overviewHides` parts such as a ceiling). It must be **registered**
+`seats.json` (sections, seat positions and optionally the camera `view`, which can give
+`bounds` that keep the camera inside the room). It must be **registered**
 under a name before a room can use it.
 
 A **room** is where events happen (one hall). It takes one of the room models we provide, which fixes

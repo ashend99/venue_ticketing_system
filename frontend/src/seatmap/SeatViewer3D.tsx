@@ -1,14 +1,13 @@
 import {
   ArcRotateCamera,
-  Color3,
   Color4,
   Engine,
   FreeCamera,
   HemisphericLight,
+  InstancedMesh,
   Mesh,
-  MeshBuilder,
   Scene,
-  StandardMaterial,
+  TransformNode,
   Vector3,
 } from '@babylonjs/core'
 import '@babylonjs/loaders/glTF'
@@ -16,6 +15,9 @@ import { ImportMeshAsync } from '@babylonjs/core/Loading/sceneLoader'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { LayoutSeat, ModelInfo } from '../types'
+import { createFlight } from './seatFlight'
+import { createSeatLight, createSeatTarget, createTakenPlate } from './seatLights'
+import { radiusThatFits } from './stayInside'
 
 interface Props {
   model: ModelInfo
@@ -25,22 +27,6 @@ interface Props {
   onToggle: (seatKey: string) => void
   /** The line under the view; the default is for buyers. */
   hint?: string
-}
-
-type Status = 'free' | 'taken' | 'yours'
-
-/** Show or hide the parts of a model that would block the view from above. */
-function showCovers(scene: Scene, names: string[] | undefined, visible: boolean) {
-  for (const mesh of scene.meshes) {
-    if (names?.some((name) => mesh.name.startsWith(name))) mesh.setEnabled(visible)
-  }
-}
-
-/** What a seat marker looks like for each state. */
-const COLOURS: Record<Status, Color3> = {
-  free: new Color3(0.2, 0.75, 0.45),
-  taken: new Color3(0.45, 0.47, 0.5),
-  yours: new Color3(0.31, 0.27, 0.9),
 }
 
 /** True when WebGL can run here; some old phones and locked-down browsers cannot. */
@@ -54,8 +40,9 @@ function hasWebGL(): boolean {
 }
 
 /**
- * The 3D venue: the model with a marker on every seat. Tap a marker to pick or drop a seat, drag
- * to turn the model, and open "View from seat" to look around from where the seat is.
+ * The 3D venue: the model, with a light beam that follows the pointer from seat to seat. Click a
+ * seat to pick or drop it, drag to turn the model, and open "View from seat" to look around from
+ * where the seat is.
  */
 export default function SeatViewer3D({
   model,
@@ -63,7 +50,7 @@ export default function SeatViewer3D({
   statusByKey,
   chosen,
   onToggle,
-  hint = 'Tap a seat to pick it. Drag to turn the room.',
+  hint = 'Click or tap a seat to pick it. Drag to turn the room.',
 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const supported = useMemo(() => hasWebGL(), [])
@@ -74,8 +61,14 @@ export default function SeatViewer3D({
     scene: Scene
     overview: ArcRotateCamera
     seatCamera: FreeCamera
-    markers: Map<string, Mesh>
-    materials: Record<Status, StandardMaterial>
+    flight: ReturnType<typeof createFlight>
+    /** The pointer target of every seat, by seat key. */
+    targets: Map<string, Mesh>
+    /** Parent of the beams and plates, so they can all be hidden at once. */
+    overlay: TransformNode
+    plate: Mesh
+    plates: Map<string, InstancedMesh>
+    lights: Map<string, TransformNode>
   } | null>(null)
   const toggle = useRef(onToggle)
   toggle.current = onToggle
@@ -106,7 +99,26 @@ export default function SeatViewer3D({
     overview.wheelDeltaPercentage = 0.02
     overview.attachControl(canvas.current, true)
     overview.minZ = 0.05
+    if (o.minBeta != null) overview.lowerBetaLimit = o.minBeta
+    if (o.maxBeta != null) overview.upperBetaLimit = o.maxBeta
+    // Sliding the view sideways (right-drag) could carry it through a wall.
+    overview.panningSensibility = 0
     scene.activeCamera = overview
+
+    // In a model with walls, the camera turns all the way round but comes closer near a wall.
+    const bounds = o.bounds
+    if (bounds) {
+      let wanted = o.radius // the distance the buyer has zoomed to
+      let applied = o.radius
+      scene.onBeforeRenderObservable.add(() => {
+        // Anything that changed the radius since the last frame was the buyer zooming.
+        wanted = Math.min(o.maxRadius, Math.max(o.minRadius, wanted + overview.radius - applied))
+        const fits = radiusThatFits(o.target, overview.alpha, overview.beta, bounds)
+        applied = Math.min(wanted, fits)
+        overview.lowerRadiusLimit = Math.min(o.minRadius, applied)
+        overview.radius = applied
+      })
+    }
 
     // The seat camera never moves; dragging only turns it. Keys are removed so the page's
     // own keys keep working.
@@ -116,53 +128,84 @@ export default function SeatViewer3D({
     seatCamera.fov = (75 * Math.PI) / 180
     seatCamera.minZ = 0.03
 
-    const materials = Object.fromEntries(
-      (Object.keys(COLOURS) as Status[]).map((status) => {
-        const material = new StandardMaterial(`seat-${status}`, scene)
-        material.emissiveColor = COLOURS[status]
-        material.disableLighting = true
-        return [status, material]
-      }),
-    ) as Record<Status, StandardMaterial>
-
-    // One small marker per seat, sitting just above the cushion.
-    const markers = new Map<string, Mesh>()
+    const flight = createFlight(scene)
+    const overlay = new TransformNode('overlay', scene)
+    const plate = createTakenPlate(scene)
+    const targets = new Map<string, Mesh>()
     for (const seat of seats) {
       if (seat.x == null || seat.y == null || seat.z == null) continue
-      const marker = MeshBuilder.CreateSphere(`m-${seat.seat_key}`, { diameter: 0.34 }, scene)
-      marker.position.set(seat.x, seat.y + 0.55, seat.z)
-      marker.metadata = { seatKey: seat.seat_key }
-      marker.material = materials.free
-      markers.set(seat.seat_key, marker)
+      const target = createSeatTarget(scene, seat.seat_key)
+      target.position.set(seat.x, seat.y + 0.2, seat.z)
+      targets.set(seat.seat_key, target)
     }
 
-    // A tap (not a drag) on a marker picks or drops that seat.
-    let downAt: { x: number; y: number } | null = null
-    scene.onPointerObservable.add((info) => {
-      if (info.type === 1) downAt = { x: scene.pointerX, y: scene.pointerY } // pointer down
-      if (info.type !== 32 || scene.activeCamera !== overview) return // pointer tap
-      if (downAt && Math.hypot(scene.pointerX - downAt.x, scene.pointerY - downAt.y) > 6) return
+    // The beam that follows the pointer. It glides from the last seat to the next.
+    const hover = createSeatLight(scene, 'hover', 0.55, overlay)
+    hover.setEnabled(false)
+    const hoverAt = Vector3.Zero()
+    scene.onBeforeRenderObservable.add(() => {
+      const step = 1 - Math.exp(-engine.getDeltaTime() / 60)
+      Vector3.LerpToRef(hover.position, hoverAt, step, hover.position)
+    })
+
+    /** The seat under the pointer, leaving out taken seats. */
+    const seatUnderPointer = () => {
       // A predicate replaces Babylon's own isPickable check, so taken seats are excluded here.
       const hit = scene.pick(
         scene.pointerX,
         scene.pointerY,
         (mesh) => !!mesh.metadata?.seatKey && mesh.isPickable,
       )
-      const key = hit?.pickedMesh?.metadata?.seatKey as string | undefined
+      return hit?.pickedMesh ?? null
+    }
+    const stopHover = () => {
+      hover.setEnabled(false)
+      if (canvas.current) canvas.current.style.cursor = ''
+    }
+
+    // We pick seats ourselves, so Babylon need not search the model on every pointer move.
+    scene.skipPointerMovePicking = true
+    let downAt: { x: number; y: number } | null = null
+    scene.onPointerObservable.add((info) => {
+      if (info.type === 1) downAt = { x: scene.pointerX, y: scene.pointerY } // pointer down
+      if (scene.activeCamera !== overview) return
+      if (info.type === 4 && info.event.buttons === 0) {
+        // Pointer moving with no button held, so not a drag.
+        const seat = seatUnderPointer()
+        if (!seat) return stopHover()
+        hoverAt.copyFrom(seat.position).y -= 0.2
+        if (!hover.isEnabled()) hover.position.copyFrom(hoverAt)
+        hover.setEnabled(true)
+        if (canvas.current) canvas.current.style.cursor = 'pointer'
+      }
+      if (info.type !== 32) return // pointer tap
+      // A tap (not a drag) on a seat picks or drops it.
+      if (downAt && Math.hypot(scene.pointerX - downAt.x, scene.pointerY - downAt.y) > 6) return
+      const key = seatUnderPointer()?.metadata?.seatKey as string | undefined
       if (key) toggle.current(key)
     })
 
-    world.current = { scene, overview, seatCamera, markers, materials }
+    world.current = {
+      scene,
+      overview,
+      seatCamera,
+      flight,
+      targets,
+      overlay,
+      plate,
+      plates: new Map(),
+      lights: new Map(),
+    }
 
     // The mouse wheel zooms the room; without this the page behind scrolls at the same time.
     const surface = canvas.current
     const keepPageStill = (event: WheelEvent) => event.preventDefault()
     surface.addEventListener('wheel', keepPageStill, { passive: false })
+    surface.addEventListener('pointerleave', stopHover)
 
     ImportMeshAsync(model.url, scene).then(
       () => {
         if (disposed) return
-        showCovers(scene, model.view.overviewHides, scene.activeCamera === seatCamera)
         setState('ready')
       },
       () => !disposed && setState('failed'),
@@ -175,6 +218,7 @@ export default function SeatViewer3D({
       disposed = true
       window.removeEventListener('resize', resize)
       surface.removeEventListener('wheel', keepPageStill)
+      surface.removeEventListener('pointerleave', stopHover)
       world.current = null
       engine.stopRenderLoop()
       scene.dispose()
@@ -184,17 +228,33 @@ export default function SeatViewer3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model.url, supported])
 
-  // Colour the markers: free, taken, or picked by this buyer.
+  // A beam stays on each picked seat, and a grey plate marks each taken one.
   useEffect(() => {
     const w = world.current
     if (!w) return
-    for (const [key, marker] of w.markers) {
+    for (const [key, target] of w.targets) {
       const picked = chosen.includes(key)
-      const free = (statusByKey.get(key) ?? 'A') === 'A'
-      const status: Status = picked ? 'yours' : free ? 'free' : 'taken'
-      marker.material = w.materials[status]
-      marker.isPickable = free || picked
-      marker.scaling.setAll(picked ? 1.5 : 1)
+      const taken = !picked && (statusByKey.get(key) ?? 'A') !== 'A'
+      target.isPickable = !taken
+
+      let light = w.lights.get(key)
+      if (picked && !light) {
+        light = createSeatLight(w.scene, `picked-${key}`, 0.95, w.overlay)
+        light.position.copyFrom(target.position).y -= 0.2
+        w.lights.set(key, light)
+      } else if (!picked && light) {
+        light.dispose(false, true)
+        w.lights.delete(key)
+      }
+
+      let plate = w.plates.get(key)
+      if (taken && !plate) {
+        plate = w.plate.createInstance(`taken-${key}`)
+        plate.position.copyFrom(target.position).y -= 0.15
+        plate.parent = w.overlay
+        w.plates.set(key, plate)
+      }
+      plate?.setEnabled(taken)
     }
   }, [statusByKey, chosen, state])
 
@@ -206,33 +266,59 @@ export default function SeatViewer3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chosen])
 
-  function viewFrom(seatKey: string) {
-    const w = world.current
-    const marker = w?.markers.get(seatKey)
-    if (!w || !marker) return
-    const eye = marker.position.clone()
-    // The marker sits above the cushion; the eyes are a little higher.
-    eye.y += model.view.eyeHeight - 0.55
-    w.seatCamera.position.copyFrom(eye)
-    w.seatCamera.setTarget(new Vector3(...model.view.focus))
-    w.overview.detachControl()
-    w.scene.activeCamera = w.seatCamera
-    w.seatCamera.attachControl(canvas.current, true)
-    // Markers would clutter the view, so they are hidden until the buyer goes back.
-    w.markers.forEach((m) => m.setEnabled(false))
-    showCovers(w.scene, model.view.overviewHides, true)
-    setInSeat(seatKey)
+  /** What the active camera sees now, whichever of the three it is. */
+  function currentPose() {
+    const w = world.current!
+    if (w.scene.activeCamera === w.flight.camera) return w.flight.pose()
+    const camera = w.scene.activeCamera === w.overview ? w.overview : w.seatCamera
+    return {
+      position: camera.position.clone(),
+      target: camera.getTarget().clone(),
+      fov: camera.fov,
+    }
   }
 
+  /** Glide down to a seat; the buyer can look around once there. */
+  function viewFrom(seatKey: string) {
+    const w = world.current
+    const target = w?.targets.get(seatKey)
+    if (!w || !target) return
+    const eye = target.position.clone()
+    // The target is centred just above the seat position; the eyes are higher.
+    eye.y += model.view.eyeHeight - 0.2
+    const focus = new Vector3(...model.view.focus)
+    const from = currentPose()
+    w.overview.detachControl()
+    // Beams and plates would clutter the view, so they are hidden until the buyer goes back.
+    w.overlay.setEnabled(false)
+    if (canvas.current) canvas.current.style.cursor = ''
+    setInSeat(seatKey)
+    w.flight.fly(from, { position: eye, target: focus, fov: w.seatCamera.fov }, () => {
+      w.seatCamera.position.copyFrom(eye)
+      w.seatCamera.setTarget(focus)
+      w.scene.activeCamera = w.seatCamera
+      w.seatCamera.attachControl(canvas.current, true)
+    })
+  }
+
+  /** Glide back up to the view of the whole room. */
   function leaveSeat() {
     const w = world.current
     if (!w) return
+    const from = currentPose()
     w.seatCamera.detachControl()
-    w.scene.activeCamera = w.overview
-    w.overview.attachControl(canvas.current, true)
-    w.markers.forEach((m) => m.setEnabled(true))
-    showCovers(w.scene, model.view.overviewHides, false)
     setInSeat('')
+    const { overview } = w
+    const to = {
+      position: overview.position.clone(),
+      target: overview.target.clone(),
+      fov: overview.fov,
+    }
+    w.flight.fly(from, to, () => {
+      w.scene.activeCamera = overview
+      overview.attachControl(canvas.current, true)
+      w.overlay.setEnabled(true)
+    })
   }
 
   if (!supported || state === 'failed')
